@@ -1248,54 +1248,84 @@ where S: rift_core::native_memory::Held<WindowId> + Clone + std::fmt::Debug
         let answer = self.rust.step(event);
         #[cfg(feature = "roc-core")]
         let decided = {
-            use rift_core::native_memory::{Decided, MemoryAnswer, Plan};
-
-            use crate::roc_path::diverged;
             let roc = self.twin.roc.step(plain.clone());
-            let rust_decided = decided_words(answer.decided());
-            let answer_differs = roc != rust_decided;
-            if answer_differs {
-                diverged("native memory step", &plain, &rust_decided, &roc);
-            }
-            self.twin.steps += 1;
-            if answer_differs || cfg!(test) || self.twin.steps.is_multiple_of(VIEW_EVERY) {
-                let rust_owned = owned_words(self.rust.owned());
-                let view = self.twin.roc.view();
-                if rust_owned != view {
-                    diverged("native memory", &plain, &rust_owned, &view);
-                }
-                if answer_differs || rust_owned != view {
-                    self.reseed(view);
-                }
-            }
-            // The Roc core decides; the snapshot value is the Rust machine's.
-            match (roc, answer) {
-                (_, answer) if !answer_differs => answer,
-                (Decided::Nothing, _) => MemoryAnswer::Nothing,
-                (Decided::Deferred, _) => MemoryAnswer::Deferred,
-                (Decided::Waited(waited), _) => {
-                    MemoryAnswer::Waited(waited.into_iter().map(workspace_of_word).collect())
-                }
-                (Decided::Restore(decision), MemoryAnswer::Restore(plan)) => {
-                    let windows = |words: Vec<u64>| -> Vec<WindowId> {
-                        words.into_iter().filter_map(crate::roc_path::window_of_word).collect()
-                    };
-                    MemoryAnswer::Restore(Plan {
-                        snapshot: plan.snapshot,
-                        at: plan.at,
-                        remove: windows(decision.remove),
-                        ordered: windows(decision.ordered),
-                        add: windows(decision.add),
-                        spent: decision.spent,
-                    })
-                }
-                // A restore the Rust machine has no value for: nothing to restore from.
-                (Decided::Restore(_), _) => MemoryAnswer::Nothing,
-            }
+            self.decide(crate::roc_path::Report::Divergence, &plain, roc, answer)
         };
         #[cfg(not(feature = "roc-core"))]
         let decided = answer;
         decided
+    }
+
+    /// The Roc core's decision `roc` against the Rust machine's `answer` (policy (a)): the Roc
+    /// core decides, the snapshot value and the size it is laid out at are the Rust machine's. A
+    /// difference is reported (as `report` says) and the two brought back in step, counted.
+    #[cfg(feature = "roc-core")]
+    fn decide(
+        &mut self,
+        report: crate::roc_path::Report,
+        plain: &rift_core::native_memory::NativeEvent<u64, u64>,
+        roc: rift_core::native_memory::Decided<u64, u64>,
+        answer: rift_core::native_memory::MemoryAnswer<
+            WindowId,
+            VirtualWorkspaceId,
+            S,
+            objc2_core_foundation::CGSize,
+        >,
+    ) -> rift_core::native_memory::MemoryAnswer<
+        WindowId,
+        VirtualWorkspaceId,
+        S,
+        objc2_core_foundation::CGSize,
+    > {
+        use rift_core::native_memory::{Decided, MemoryAnswer, Plan};
+
+        use crate::roc_path::{Report, diverged};
+        let report_difference =
+            |what: &str, rust: &dyn std::fmt::Debug, roc: &dyn std::fmt::Debug| match report {
+                Report::Divergence => diverged(what, plain, &rust, &roc),
+                #[cfg(test)]
+                Report::Counted => {}
+            };
+        let rust_decided = decided_words(answer.decided());
+        let answer_differs = roc != rust_decided;
+        if answer_differs {
+            report_difference("native memory step", &rust_decided, &roc);
+        }
+        self.twin.steps += 1;
+        if answer_differs || cfg!(test) || self.twin.steps.is_multiple_of(VIEW_EVERY) {
+            let rust_owned = owned_words(self.rust.owned());
+            let view = self.twin.roc.view();
+            if rust_owned != view {
+                report_difference("native memory", &rust_owned, &view);
+            }
+            if answer_differs || rust_owned != view {
+                self.reseed(view);
+            }
+        }
+        // The Roc core decides; the snapshot value is the Rust machine's.
+        match (roc, answer) {
+            (_, answer) if !answer_differs => answer,
+            (Decided::Nothing, _) => MemoryAnswer::Nothing,
+            (Decided::Deferred, _) => MemoryAnswer::Deferred,
+            (Decided::Waited(waited), _) => {
+                MemoryAnswer::Waited(waited.into_iter().map(workspace_of_word).collect())
+            }
+            (Decided::Restore(decision), MemoryAnswer::Restore(plan)) => {
+                let windows = |words: Vec<u64>| -> Vec<WindowId> {
+                    words.into_iter().filter_map(crate::roc_path::window_of_word).collect()
+                };
+                MemoryAnswer::Restore(Plan {
+                    snapshot: plan.snapshot,
+                    at: plan.at,
+                    remove: windows(decision.remove),
+                    ordered: windows(decision.ordered),
+                    add: windows(decision.add),
+                    spent: decision.spent,
+                })
+            }
+            // A restore the Rust machine has no value for: nothing to restore from.
+            (Decided::Restore(_), _) => MemoryAnswer::Nothing,
+        }
     }
 
     /// Both brought to what they can share, and counted.
@@ -1943,5 +1973,80 @@ mod tests {
             window,
             change: rift_core::lifecycle::FactChange::Rule(Rule::Ignore),
         });
+    }
+
+    /// A Roc restore that differs from the Rust machine's is what acts: its windows and whether
+    /// the snapshot is spent, on the Rust machine's snapshot value and the size the workspace is
+    /// laid out at; the difference is counted (the two brought back in step).
+    #[test]
+    fn a_differing_roc_restore_acts_on_the_rust_snapshot_and_size() {
+        use objc2_core_foundation::CGSize;
+        use rift_core::native_memory::{
+            Candidate, Current, Decided, Decision, MemoryAnswer, MemoryEvent,
+        };
+
+        use super::{NATIVE_RESEEDS, TwinnedNative, decided_words, native_words};
+        use crate::layout_engine::VirtualWorkspaceId;
+        use crate::roc_path::{Report, Word};
+
+        let mut native = TwinnedNative::<Vec<WindowId>>::default();
+        let workspace: VirtualWorkspaceId = slotmap::KeyData::from_ffi((3 << 32) | 5).into();
+        let (a, b, c) = (WindowId::new(6, 1), WindowId::new(6, 2), WindowId::new(6, 3));
+        native.step(MemoryEvent::Kept {
+            workspace,
+            snapshot: vec![a, b],
+        });
+        let candidate = |window| Candidate {
+            window,
+            in_workspace: true,
+            present: true,
+            floating: false,
+        };
+        let size = CGSize::new(800.0, 600.0);
+        let event = MemoryEvent::RestoreAsked {
+            workspace,
+            returning: None,
+            current: Current::Laid {
+                candidates: vec![candidate(a), candidate(b), candidate(c)],
+                at: size,
+            },
+        };
+        let plain = native_words(native.rust.crossing(&event));
+        native.twin.roc.step(plain.clone());
+        let answer = native.rust.step(event);
+        let rust = decided_words(answer.decided());
+        let Decided::Restore(rust_decision) = &rust else {
+            panic!("the Rust machine restores: {rust:?}")
+        };
+        let injected = Decision {
+            remove: vec![c.word()],
+            ordered: vec![b.word(), a.word()],
+            add: vec![],
+            spent: !rust_decision.spent,
+        };
+        assert_ne!(
+            Decided::Restore(injected.clone()),
+            rust,
+            "the injected restore differs"
+        );
+        let before = NATIVE_RESEEDS.load(std::sync::atomic::Ordering::Relaxed);
+        let MemoryAnswer::Restore(plan) = native.decide(
+            Report::Counted,
+            &plain,
+            Decided::Restore(injected.clone()),
+            answer,
+        ) else {
+            panic!("the Roc restore acts")
+        };
+        assert_eq!(plan.snapshot, vec![a, b], "the Rust machine's snapshot value");
+        assert_eq!(plan.at, size, "the size the workspace is laid out at");
+        assert_eq!(plan.remove, vec![c]);
+        assert_eq!(plan.ordered, vec![b, a]);
+        assert_eq!(plan.add, Vec::<WindowId>::new());
+        assert_eq!(plan.spent, injected.spent);
+        assert!(
+            NATIVE_RESEEDS.load(std::sync::atomic::Ordering::Relaxed) > before,
+            "counted"
+        );
     }
 }

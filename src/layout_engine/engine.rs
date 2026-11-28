@@ -1589,7 +1589,10 @@ impl LayoutEngine {
         };
         self.floats.set_focused(Some(window));
         // The window belongs to the Space's workspace: its focus is recorded floating or tiled.
-        match rift_core::focus::belonging_record(window, self.floats.is_floating(window)) {
+        match Self::routing(rift_core::routing::BelongingAsk {
+            window,
+            floating: self.floats.is_floating(window),
+        }) {
             rift_core::focus::Recorded::Floating(wid) => self.floats.set_last_focus(Some(wid)),
             rift_core::focus::Recorded::Tiled(wid) => {
                 let _ =
@@ -1658,7 +1661,7 @@ impl LayoutEngine {
                 direction: super::systems::core_direction(direction),
             });
             let tiled = visible(self, window_store.read(), current);
-            return match rift_core::focus::after_floating_cycle(cycled, tiled) {
+            return match Self::routing(rift_core::routing::FloatingFocusAsk { cycled, tiled }) {
                 FloatingFocus::Cycled(window) => {
                     commit(self, window_store, current, window, Vec::new())
                 }
@@ -1673,7 +1676,7 @@ impl LayoutEngine {
         let previous = system.selected_window(layout);
         let focus = system.focus(layout, Focus::Direction(direction));
         let landed = self.filter_active_workspace_window(window_store.read(), space, focus.window);
-        match rift_core::focus::directional(landed, previous) {
+        match Self::routing(rift_core::routing::DirectionalAsk { landed, previous }) {
             rift_core::focus::Directional::Landed(window) => {
                 let raise =
                     self.filter_active_workspace_windows(window_store.read(), space, focus.raise);
@@ -1713,7 +1716,7 @@ impl LayoutEngine {
                 Some((ws, layout)) => Neighbour::Layout((destination, ws, layout)),
             },
         };
-        let entered = match rift_core::focus::neighbour(neighbour) {
+        let entered = match Self::routing(rift_core::routing::NeighbourAsk(neighbour)) {
             NeighbourRoute::GiveUp => return EventResponse::default(),
             NeighbourRoute::Fallback => None,
             NeighbourRoute::Enter(target) => Some(target),
@@ -2008,7 +2011,7 @@ impl LayoutEngine {
             Some((workspace, space)) => Assignment::Known { workspace, space },
             None => Assignment::Unknown,
         };
-        match rift_core::event_routing::membership_removal(assignment) {
+        match Self::eventing(rift_core::event_routing::MembershipAsk(assignment)) {
             MembershipRemoval::FromItsTree { workspace, space } => {
                 let entry = &mut self.workspaces[workspace];
                 let projected = entry

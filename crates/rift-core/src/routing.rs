@@ -538,6 +538,20 @@ pub enum RouteQuestion {
         placeable: Placeable,
         shown: Shown<()>,
     },
+    /// A floating focus's cycle: whether it reached a window, and how many tiled windows are
+    /// visible.
+    FloatingFocus {
+        cycled: Option<()>,
+        tiled: usize,
+    },
+    Directional {
+        landed: Option<()>,
+        previous: Option<()>,
+    },
+    Neighbour(crate::focus::Neighbour<()>),
+    Belonging {
+        floating: bool,
+    },
 }
 
 /// A routing answer, as words.
@@ -561,6 +575,10 @@ pub enum RouteChoice {
     Named(Named<()>),
     Move(Move<(), Which, ()>),
     Moved(Moved<()>),
+    FloatingFocus(crate::focus::FloatingFocus<(), ()>),
+    Directional(crate::focus::Directional<()>),
+    Neighbour(crate::focus::NeighbourRoute<()>),
+    Belonging(crate::focus::Recorded<()>),
 }
 
 /// The answer to `question`, from the functions above (on words: `()` for every payload).
@@ -601,6 +619,16 @@ pub fn choose_route(question: RouteQuestion) -> RouteChoice {
             placeable,
             shown,
         } => RouteChoice::Moved(moved(follow, across, placeable, shown)),
+        Q::FloatingFocus { cycled, tiled } => {
+            RouteChoice::FloatingFocus(floating_focus_word(cycled, tiled))
+        }
+        Q::Directional { landed, previous } => {
+            RouteChoice::Directional(crate::focus::directional(landed, previous))
+        }
+        Q::Neighbour(neighbour) => RouteChoice::Neighbour(crate::focus::neighbour(neighbour)),
+        Q::Belonging { floating } => {
+            RouteChoice::Belonging(crate::focus::belonging_record((), floating))
+        }
     }
 }
 
@@ -1491,6 +1519,157 @@ impl<W> RouteAsk for MovedAsk<W> {
                 shown,
             }),
         }
+    }
+}
+
+/// A floating cycle's answer as a word: the same function on `()` windows.
+fn floating_focus_word(cycled: Option<()>, tiled: usize) -> crate::focus::FloatingFocus<(), ()> {
+    use crate::focus::FloatingFocus;
+    match crate::focus::after_floating_cycle(cycled, vec![(); tiled]) {
+        FloatingFocus::Cycled(()) => FloatingFocus::Cycled(()),
+        FloatingFocus::Tiled { .. } => FloatingFocus::Tiled { window: (), raise: () },
+        FloatingFocus::Nowhere => FloatingFocus::Nowhere,
+    }
+}
+
+/// What a floating focus does once its cycle has answered: the tiled windows are the facts' own,
+/// moved into the route.
+pub struct FloatingFocusAsk<W> {
+    pub cycled: Option<W>,
+    pub tiled: Vec<W>,
+}
+
+impl<W: Copy> RouteAsk for FloatingFocusAsk<W> {
+    type Answer = crate::focus::FloatingFocus<W>;
+    type Word = crate::focus::FloatingFocus<(), ()>;
+
+    route_word!(FloatingFocus, crate::focus::FloatingFocus<(), ()>);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::FloatingFocus {
+            cycled: self.cycled.map(|_| ()),
+            tiled: self.tiled.len(),
+        }
+    }
+
+    fn word(&self) -> Self::Word { floating_focus_word(self.cycled.map(|_| ()), self.tiled.len()) }
+
+    fn answer(self) -> Self::Answer { crate::focus::after_floating_cycle(self.cycled, self.tiled) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        use crate::focus::FloatingFocus;
+        match (word, self.cycled, self.tiled.first().copied()) {
+            (FloatingFocus::Nowhere, ..) => Ok(FloatingFocus::Nowhere),
+            (FloatingFocus::Cycled(()), Some(window), _) => Ok(FloatingFocus::Cycled(window)),
+            (FloatingFocus::Tiled { .. }, _, Some(window)) => {
+                Ok(FloatingFocus::Tiled { window, raise: self.tiled })
+            }
+            _ => Err(self),
+        }
+    }
+}
+
+/// What the layout's directional focus came to: the windows are the facts' own.
+pub struct DirectionalAsk<W> {
+    pub landed: Option<W>,
+    pub previous: Option<W>,
+}
+
+impl<W: Copy> RouteAsk for DirectionalAsk<W> {
+    type Answer = crate::focus::Directional<W>;
+    type Word = crate::focus::Directional<()>;
+
+    route_word!(Directional, crate::focus::Directional<()>);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::Directional {
+            landed: self.landed.map(|_| ()),
+            previous: self.previous.map(|_| ()),
+        }
+    }
+
+    fn word(&self) -> Self::Word {
+        crate::focus::directional(self.landed.map(|_| ()), self.previous.map(|_| ()))
+    }
+
+    fn answer(self) -> Self::Answer { crate::focus::directional(self.landed, self.previous) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        use crate::focus::{Directional, Undo};
+        match (word, self.landed, self.previous) {
+            (Directional::Landed(()), Some(window), _) => Ok(Directional::Landed(window)),
+            (Directional::Missed(Undo::Reselect(())), _, Some(window)) => {
+                Ok(Directional::Missed(Undo::Reselect(window)))
+            }
+            (Directional::Missed(Undo::NothingSelected), ..) => {
+                Ok(Directional::Missed(Undo::NothingSelected))
+            }
+            _ => Err(self),
+        }
+    }
+}
+
+/// The display a directional focus would cross to: the layout found is the facts' own.
+pub struct NeighbourAsk<L>(pub crate::focus::Neighbour<L>);
+
+impl<L> RouteAsk for NeighbourAsk<L> {
+    type Answer = crate::focus::NeighbourRoute<L>;
+    type Word = crate::focus::NeighbourRoute<()>;
+
+    route_word!(Neighbour, crate::focus::NeighbourRoute<()>);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::Neighbour(self.unit()) }
+
+    fn word(&self) -> Self::Word { crate::focus::neighbour(self.unit()) }
+
+    fn answer(self) -> Self::Answer { crate::focus::neighbour(self.0) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        use crate::focus::{Neighbour, NeighbourRoute};
+        match (word, self.0) {
+            (NeighbourRoute::GiveUp, _) => Ok(NeighbourRoute::GiveUp),
+            (NeighbourRoute::Fallback, _) => Ok(NeighbourRoute::Fallback),
+            (NeighbourRoute::Enter(()), Neighbour::Layout(at)) => Ok(NeighbourRoute::Enter(at)),
+            (_, neighbour) => Err(Self(neighbour)),
+        }
+    }
+}
+
+impl<L> NeighbourAsk<L> {
+    fn unit(&self) -> crate::focus::Neighbour<()> {
+        use crate::focus::Neighbour;
+        match &self.0 {
+            Neighbour::NoDisplay => Neighbour::NoDisplay,
+            Neighbour::NoLayout => Neighbour::NoLayout,
+            Neighbour::Layout(_) => Neighbour::Layout(()),
+        }
+    }
+}
+
+/// Where a belonging window's focus is recorded: the window is the facts' own.
+pub struct BelongingAsk<W> {
+    pub window: W,
+    pub floating: bool,
+}
+
+impl<W> RouteAsk for BelongingAsk<W> {
+    type Answer = crate::focus::Recorded<W>;
+    type Word = crate::focus::Recorded<()>;
+
+    route_word!(Belonging, crate::focus::Recorded<()>);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::Belonging { floating: self.floating } }
+
+    fn word(&self) -> Self::Word { crate::focus::belonging_record((), self.floating) }
+
+    fn answer(self) -> Self::Answer { crate::focus::belonging_record(self.window, self.floating) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        use crate::focus::Recorded;
+        Ok(match word {
+            Recorded::Floating(()) => Recorded::Floating(self.window),
+            Recorded::Tiled(()) => Recorded::Tiled(self.window),
+        })
     }
 }
 

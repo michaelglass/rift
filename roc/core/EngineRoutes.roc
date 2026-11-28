@@ -118,6 +118,17 @@ EngineRoutes := [].{
 								if same_which(to, resolved.from) Move(Refused(AlreadyThere)) else Move(Relocate({ from: resolved.from, to }))
 						}
 				}
+			FloatingFocus(q) =>
+				if q.cycled FloatingFocus(Cycled) else if q.tiled > 0 FloatingFocus(Tiled) else FloatingFocus(Nowhere)
+			Directional(q) =>
+				if q.landed Directional(Landed) else if q.previous Directional(Missed(Reselect)) else Directional(Missed(NothingSelected))
+			Neighbour(neighbour) =>
+				match neighbour {
+					NoDisplay => Neighbour(Fallback)
+					NoLayout => Neighbour(GiveUp)
+					Layout => Neighbour(Enter)
+				}
+			Belonging(floating) => if floating Belonging(Floating) else Belonging(Tiled)
 			Moved(q) =>
 				match q.follow {
 					Follow => Moved(Followed({ across: q.across, placeable: q.placeable }))

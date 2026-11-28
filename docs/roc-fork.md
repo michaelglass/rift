@@ -1842,7 +1842,7 @@ only into a laid-out workspace. Now unrepresentable: `Current::Laid { candidates
 size, the restore's `Plan` hands it back, the engine reads both together
 (`WorkspaceLayoutState::laid`); the machine carries the token type, `NativeMemory<Ws, S, L = ()>`.
 Test: a restore keeps the size it is laid out at (its plant first survived). The twin's copy of
-the size is reached only when Roc's restore differs from Rust's, a test failure.
+the size is pinned by E1i-2's injected-restore test.
 
 **E1i-1 (2026-11-28): directional focus and removal's choices are core functions** (the audit's
 missed items 1, 2 and the quit's last focus).
@@ -1863,6 +1863,23 @@ missed items 1, 2 and the quit's last focus).
 - Plants 8/8; two first survived (a preserve-floating removal keeping the mark, a quit leaving
   another app's last focus), now pinned by engine tests.
 
+**E1i-2 (2026-11-28): directional focus and removal's choices decided in Roc** (policy (a), fill
+by move).
+- ROUTES: `FloatingFocusAsk`, `DirectionalAsk`, `NeighbourAsk`, `BelongingAsk`; EVENTS:
+  `MembershipAsk`. Words only cross (`FloatingFocusQuestion { cycled, tiled }`,
+  `DirectionalQuestion { landed, previous }`, `NeighbourWire`, `Belonging(Bool)`,
+  `RemovalAssignmentWire`); the tiled windows, the raise list, the layout found and the
+  workspace stay the engine's, moved into the variant Roc names.
+- Differentials: both reach every new answer (route 58 shapes, event 31 answers at 20,000).
+- Policy test `an_e1i_word_is_the_roc_cores`: five differing words act, counted; four naming a
+  payload the facts lack leave the Rust answer, counted.
+- The native memory twin: `step` hands the Roc decision to `decide`, so
+  `a_differing_roc_restore_acts_on_the_rust_snapshot_and_size` injects a Roc restore other than
+  Rust's. Its windows and `spent` act, on the Rust snapshot value and `plan.at`, and the
+  difference is counted (a reseed). This closes the limit named in the size fix.
+- Plants 10/10: five Roc decisions, the wire, a fill, three on the twin's restore (two first did
+  not compile and were rewritten).
+
 ### Follow-ups (named, not scheduled)
 
 - **The listing's Space as a type, not a convention.** Several engine paths
@@ -1882,7 +1899,7 @@ missed items 1, 2 and the quit's last focus).
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1i-2, directional focus and removal's choices decided in Roc.
+- Next: E1j, the command bodies (Unfloat, Float's gate, Fullscreen Enter, the geometry clear, Rotate's forget, ScrollStrip's reset, relocate's focus clear) and handle_command's `unreachable!`s.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

@@ -450,6 +450,7 @@ pub enum EventRouteQuestion {
         focus: RuleFocus<Showing>,
         change: LayoutChange,
     },
+    Membership(Assignment<(), ()>),
 }
 
 /// An event routing answer, as words.
@@ -463,6 +464,7 @@ pub enum EventRouteChoice {
     Mark(Mark),
     Settle(Settle),
     RuleFocus(RuleFocusRoute<(), ()>),
+    Membership(MembershipRemoval<(), ()>),
 }
 
 /// The answer to `question`, from the functions above.
@@ -480,6 +482,9 @@ pub fn choose_event(question: EventRouteQuestion) -> EventRouteChoice {
         EventRouteQuestion::Settle(outcome) => EventRouteChoice::Settle(settle(outcome)),
         EventRouteQuestion::RuleFocus { focus, change } => {
             EventRouteChoice::RuleFocus(rule_focus(focus.map(|showing| ((), (), showing)), change))
+        }
+        EventRouteQuestion::Membership(assignment) => {
+            EventRouteChoice::Membership(membership_removal(assignment))
         }
     }
 }
@@ -647,6 +652,41 @@ impl<W, L> crate::routing::RouteAsk for FocusedAsk<W, L> {
                 Placement::InLayout { window, at, .. },
             ) => Ok(FocusedRoute::Tiled { window, at, select, report }),
             (_, placement) => Err(Self(placement)),
+        }
+    }
+}
+
+/// How a removed window leaves the layouts: its workspace and Space are the facts' own.
+pub struct MembershipAsk<K, S>(pub Assignment<K, S>);
+
+impl<K, S> MembershipAsk<K, S> {
+    fn unit(&self) -> Assignment<(), ()> {
+        match &self.0 {
+            Assignment::Known { .. } => Assignment::Known { workspace: (), space: () },
+            Assignment::Unknown => Assignment::Unknown,
+        }
+    }
+}
+
+impl<K, S> crate::routing::RouteAsk for MembershipAsk<K, S> {
+    type Answer = MembershipRemoval<K, S>;
+    type Word = MembershipRemoval<(), ()>;
+
+    event_word!(Membership, MembershipRemoval<(), ()>);
+
+    fn question(&self) -> EventRouteQuestion { EventRouteQuestion::Membership(self.unit()) }
+
+    fn word(&self) -> Self::Word { membership_removal(self.unit()) }
+
+    fn answer(self) -> Self::Answer { membership_removal(self.0) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        match (word, self.0) {
+            (MembershipRemoval::ScrubAll, _) => Ok(MembershipRemoval::ScrubAll),
+            (MembershipRemoval::FromItsTree { .. }, Assignment::Known { workspace, space }) => {
+                Ok(MembershipRemoval::FromItsTree { workspace, space })
+            }
+            (_, assignment) => Err(Self(assignment)),
         }
     }
 }

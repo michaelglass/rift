@@ -784,12 +784,13 @@ pub fn belonging_record<W>(window: W, floating: bool) -> Recorded<W> {
 }
 
 /// What directional focus does from a floating focus, once the floating cycle has answered.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FloatingFocus<W> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloatingFocus<W, R = Vec<W>> {
     /// The cycle reached another floating window.
     Cycled(W),
-    /// It reached none: the first visible tiled window takes focus, the tiled windows raised.
-    Tiled { window: W, raise: Vec<W> },
+    /// It reached none: the first visible tiled window takes focus, the tiled windows (`R`)
+    /// raised.
+    Tiled { window: W, raise: R },
     /// No floating window to cycle to and no tiled one to fall back on.
     Nowhere,
 }

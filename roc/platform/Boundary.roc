@@ -1203,8 +1203,31 @@ Boundary := [].{
 
 	MovedWire := [Followed(FollowedWire), Sent, Unplaceable, IntoShown, OutOfShown(RemainingWire), BetweenHidden]
 
+	## A floating focus's cycle: whether it reached a window, and how many tiled windows are visible.
+	FloatingFocusQuestion := { cycled : Bool, tiled : U64 }
+
+	FloatingFocusWire := [Cycled, Tiled, Nowhere]
+
+	## The layout's directional focus: whether it landed on a window of the active workspace, and
+	## whether the layout had a selection before it moved.
+	DirectionalQuestion := { landed : Bool, previous : Bool }
+
+	UndoWire := [Reselect, NothingSelected]
+
+	DirectionalWire := [Landed, Missed(UndoWire)]
+
+	NeighbourWire := [NoDisplay, NoLayout, Layout]
+
+	NeighbourRouteWire := [Enter, GiveUp, Fallback]
+
+	RecordedWire := [Floating, Tiled]
+
+	RemovalAssignmentWire := [Known, Unknown]
+
+	MembershipRemovalWire := [FromItsTree, ScrubAll]
+
 	## One of the engine's routing questions.
-	RouteQuestion := [Forgets(CommandKindWire), Scroll(CommandKindWire), ToggleFloat(ToggleFloatQuestion), Fullscreen(FullscreenRouteQuestion), FocusFloating(FocusPlaceQuestion), Cycle(CycleRouteQuestion), Select(SelectQuestion), Resize(FocusPlaceQuestion), ModeCommand(ModePlaceWire), Placed(PlaceWire), NextInCycle(NextInCycleQuestion), Target(FocusTargetQuestion), Spill(SpillQuestion), Boundary(BoundaryQuestion), Step(StepFactsWire), Named(NamingWire), Move(MoveFactsWire), Moved(WindowMovedQuestion)]
+	RouteQuestion := [Forgets(CommandKindWire), Scroll(CommandKindWire), ToggleFloat(ToggleFloatQuestion), Fullscreen(FullscreenRouteQuestion), FocusFloating(FocusPlaceQuestion), Cycle(CycleRouteQuestion), Select(SelectQuestion), Resize(FocusPlaceQuestion), ModeCommand(ModePlaceWire), Placed(PlaceWire), NextInCycle(NextInCycleQuestion), Target(FocusTargetQuestion), Spill(SpillQuestion), Boundary(BoundaryQuestion), Step(StepFactsWire), Named(NamingWire), Move(MoveFactsWire), Moved(WindowMovedQuestion), FloatingFocus(FloatingFocusQuestion), Directional(DirectionalQuestion), Neighbour(NeighbourWire), Belonging(Bool)]
 
 	ForgetWire := [Workspace, Keep]
 
@@ -1310,13 +1333,13 @@ Boundary := [].{
 	RuleFocusRouteWire := [Defer, Commit, Changed, Quiet]
 
 	## One of the engine's event routing questions.
-	EventRouteQuestion := [Added(HomeWire), Gate(SubjectWire), Focused(PlacementWire), Resized(OrderedWire), AppQuit(FocusOwnerWire), Mark(ModeWire), Settle(OutcomeWire), RuleFocus(RuleFocusQuestion)]
+	EventRouteQuestion := [Added(HomeWire), Gate(SubjectWire), Focused(PlacementWire), Resized(OrderedWire), AppQuit(FocusOwnerWire), Mark(ModeWire), Settle(OutcomeWire), RuleFocus(RuleFocusQuestion), Membership(RemovalAssignmentWire)]
 
 	## An event routing answer.
-	EventRouteChoice := [Added(AddedSpaceWire), Gate(GateWire), Focused(FocusedRouteWire), Resized(ResizedWire), AppQuit(FocusAfterQuitWire), Mark(MarkWire), Settle(SettleWire), RuleFocus(RuleFocusRouteWire)]
+	EventRouteChoice := [Added(AddedSpaceWire), Gate(GateWire), Focused(FocusedRouteWire), Resized(ResizedWire), AppQuit(FocusAfterQuitWire), Mark(MarkWire), Settle(SettleWire), RuleFocus(RuleFocusRouteWire), Membership(MembershipRemovalWire)]
 
 	## A routing answer.
-	RouteChoice := [Forgets(ForgetWire), Scroll(ScrollWire), ToggleFloat(ToggleFloatWire), Fullscreen(FullscreenWire), FocusFloating(FocusFloatingWire), Cycle(CycleWire), Select(SelectWire), Resize(ResizeWire), ModeCommand(ModeCommandWire), Placed(PlacedWire), NextInCycle(MaybeIndex), Target(TargetWire), Spill(SpillWire), Boundary(BoundaryWire), Step(StepWire), Named(NamedWire), Move(RoutedMoveWire), Moved(MovedWire)]
+	RouteChoice := [Forgets(ForgetWire), Scroll(ScrollWire), ToggleFloat(ToggleFloatWire), Fullscreen(FullscreenWire), FocusFloating(FocusFloatingWire), Cycle(CycleWire), Select(SelectWire), Resize(ResizeWire), ModeCommand(ModeCommandWire), Placed(PlacedWire), NextInCycle(MaybeIndex), Target(TargetWire), Spill(SpillWire), Boundary(BoundaryWire), Step(StepWire), Named(NamedWire), Move(RoutedMoveWire), Moved(MovedWire), FloatingFocus(FloatingFocusWire), Directional(DirectionalWire), Neighbour(NeighbourRouteWire), Belonging(RecordedWire)]
 
 	# The layout engine's remaining placement choices (`rift_core::placement::choose_place`):
 	# windows and workspaces are one word each; the layout and a rule's placement and resize are

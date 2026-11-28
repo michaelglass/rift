@@ -5108,6 +5108,39 @@ pub(crate) fn engine_route_question(
                 Tag::Moved
             )
         }
+        Q::FloatingFocus { cycled, tiled } => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.floating_focus(abi::BoundaryFloatingFocusQuestion {
+                cycled: cycled.is_some(),
+                tiled: tiled as u64,
+            }),
+            Tag::FloatingFocus
+        ),
+        Q::Directional { landed, previous } => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.directional(abi::BoundaryDirectionalQuestion {
+                landed: landed.is_some(),
+                previous: previous.is_some(),
+            }),
+            Tag::Directional
+        ),
+        Q::Neighbour(neighbour) => {
+            use rift_core::focus::Neighbour;
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.neighbour(match neighbour {
+                    Neighbour::NoDisplay => abi::BoundaryNeighbourWire::NoDisplay,
+                    Neighbour::NoLayout => abi::BoundaryNeighbourWire::NoLayout,
+                    Neighbour::Layout(()) => abi::BoundaryNeighbourWire::Layout,
+                }),
+                Tag::Neighbour
+            )
+        }
+        Q::Belonging { floating } => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.belonging(floating),
+            Tag::Belonging
+        ),
     }
 }
 
@@ -5357,6 +5390,44 @@ pub(crate) fn engine_route_choice(
                     abi::BoundaryMovedWireTag::BetweenHidden => Moved::BetweenHidden,
                 })
             }
+            Tag::FloatingFocus => {
+                use rift_core::focus::FloatingFocus;
+                C::FloatingFocus(match *choice.borrow_payload_floating_focus_unchecked() {
+                    abi::BoundaryFloatingFocusWire::Cycled => FloatingFocus::Cycled(()),
+                    abi::BoundaryFloatingFocusWire::Tiled => {
+                        FloatingFocus::Tiled { window: (), raise: () }
+                    }
+                    abi::BoundaryFloatingFocusWire::Nowhere => FloatingFocus::Nowhere,
+                })
+            }
+            Tag::Directional => {
+                use rift_core::focus::{Directional, Undo};
+                let w = *choice.borrow_payload_directional_unchecked();
+                C::Directional(match w.tag {
+                    abi::BoundaryDirectionalWireTag::Landed => Directional::Landed(()),
+                    abi::BoundaryDirectionalWireTag::Missed => {
+                        Directional::Missed(match *w.borrow_payload_missed_unchecked() {
+                            abi::BoundaryUndoWire::Reselect => Undo::Reselect(()),
+                            abi::BoundaryUndoWire::NothingSelected => Undo::NothingSelected,
+                        })
+                    }
+                })
+            }
+            Tag::Neighbour => {
+                use rift_core::focus::NeighbourRoute;
+                C::Neighbour(match *choice.borrow_payload_neighbour_unchecked() {
+                    abi::BoundaryNeighbourRouteWire::Enter => NeighbourRoute::Enter(()),
+                    abi::BoundaryNeighbourRouteWire::GiveUp => NeighbourRoute::GiveUp,
+                    abi::BoundaryNeighbourRouteWire::Fallback => NeighbourRoute::Fallback,
+                })
+            }
+            Tag::Belonging => {
+                use rift_core::focus::Recorded;
+                C::Belonging(match *choice.borrow_payload_belonging_unchecked() {
+                    abi::BoundaryRecordedWire::Floating => Recorded::Floating(()),
+                    abi::BoundaryRecordedWire::Tiled => Recorded::Tiled(()),
+                })
+            }
         }
     }
 }
@@ -5542,6 +5613,17 @@ pub(crate) fn engine_event_question(
                 Tag::RuleFocus
             )
         }
+        Q::Membership(assignment) => {
+            use rift_core::event_routing::Assignment;
+            union!(
+                BoundaryEventRouteQuestion,
+                BoundaryEventRouteQuestionPayload.membership(match assignment {
+                    Assignment::Known { .. } => abi::BoundaryRemovalAssignmentWire::Known,
+                    Assignment::Unknown => abi::BoundaryRemovalAssignmentWire::Unknown,
+                }),
+                Tag::Membership
+            )
+        }
     }
 }
 
@@ -5631,6 +5713,15 @@ pub(crate) fn engine_event_choice(
                     abi::BoundaryRuleFocusRouteWire::Commit => RuleFocusRoute::Commit(()),
                     abi::BoundaryRuleFocusRouteWire::Changed => RuleFocusRoute::Changed,
                     abi::BoundaryRuleFocusRouteWire::Quiet => RuleFocusRoute::Quiet,
+                })
+            }
+            Tag::Membership => {
+                use rift_core::event_routing::MembershipRemoval;
+                C::Membership(match *choice.borrow_payload_membership_unchecked() {
+                    abi::BoundaryMembershipRemovalWire::FromItsTree => {
+                        MembershipRemoval::FromItsTree { workspace: (), space: () }
+                    }
+                    abi::BoundaryMembershipRemovalWire::ScrubAll => MembershipRemoval::ScrubAll,
                 })
             }
         }

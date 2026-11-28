@@ -125,7 +125,7 @@ impl Rng {
     }
 
     fn question(&mut self) -> Q {
-        match self.below(18) {
+        match self.below(22) {
             0 => Q::Forgets(KINDS[self.below(39) as usize]),
             1 => Q::Scroll(KINDS[self.below(39) as usize]),
             2 => Q::ToggleFloat(
@@ -234,6 +234,20 @@ impl Rng {
                     _ => Shown::Neither,
                 },
             },
+            18 => Q::FloatingFocus {
+                cycled: self.coin().then_some(()),
+                tiled: self.below(3) as usize,
+            },
+            19 => Q::Directional {
+                landed: self.coin().then_some(()),
+                previous: self.coin().then_some(()),
+            },
+            20 => Q::Neighbour(match self.below(3) {
+                0 => rift_core::focus::Neighbour::NoDisplay,
+                1 => rift_core::focus::Neighbour::NoLayout,
+                _ => rift_core::focus::Neighbour::Layout(()),
+            }),
+            21 => Q::Belonging { floating: self.coin() },
             _ => Q::Boundary {
                 run: self.coin().then(|| self.below(400) as f64 / 400.0),
                 excess: self.below(400) as f64 / 400.0,
@@ -266,6 +280,10 @@ fn the_roc_core_routes_the_engines_commands_as_the_rust_core_does() {
         "Named",
         "Move",
         "Moved",
+        "FloatingFocus",
+        "Directional",
+        "Neighbour",
+        "Belonging",
         "Forgets",
         "Scroll",
         "ToggleFloat",

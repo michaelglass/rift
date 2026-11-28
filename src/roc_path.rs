@@ -381,7 +381,7 @@ fn filled_under<A: rift_core::routing::RouteAsk>(
 /// running Rift), or only counted (the tests of the running Rift's path).
 #[cfg(feature = "roc-core")]
 #[derive(Clone, Copy)]
-enum Report {
+pub(crate) enum Report {
     Divergence,
     #[cfg(test)]
     Counted,
@@ -757,6 +757,130 @@ mod tests {
             RuleFocusRoute::Changed
         );
         assert_eq!(family.divergences(), 2);
+    }
+
+    /// Directional focus and removal's words are the Roc core's too: a give-up where Rust enters
+    /// the neighbour, a scrub where Rust names the window's tree, a recorded-tiled focus where
+    /// Rust records it floating are what happen, counted; a word whose window the facts do not
+    /// have (a landing with nothing landed, a fallback to no tiled window, entering no layout,
+    /// a tree with no known workspace) leaves the Rust answer, counted.
+    #[test]
+    fn an_e1i_word_is_the_roc_cores() {
+        use rift_core::event_routing::{
+            Assignment, EventRouteChoice, MembershipAsk, MembershipRemoval,
+        };
+        use rift_core::focus::{
+            Directional, FloatingFocus, Neighbour, NeighbourRoute, Recorded, Undo,
+        };
+        use rift_core::routing::{
+            BelongingAsk, DirectionalAsk, FloatingFocusAsk, NeighbourAsk, RouteChoice,
+        };
+
+        use super::{Family, Report, filled_under};
+        let family = Family::new();
+        // Acts.
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                NeighbourAsk(Neighbour::Layout('L')),
+                RouteChoice::Neighbour(NeighbourRoute::GiveUp)
+            ),
+            NeighbourRoute::GiveUp
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                MembershipAsk(Assignment::Known { workspace: 1u8, space: 'S' }),
+                EventRouteChoice::Membership(MembershipRemoval::ScrubAll)
+            ),
+            MembershipRemoval::ScrubAll
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                BelongingAsk { window: 7u32, floating: true },
+                RouteChoice::Belonging(Recorded::Tiled(()))
+            ),
+            Recorded::Tiled(7)
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                DirectionalAsk {
+                    landed: Some(4u32),
+                    previous: Some(1)
+                },
+                RouteChoice::Directional(Directional::Missed(Undo::Reselect(())))
+            ),
+            Directional::Missed(Undo::Reselect(1))
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                FloatingFocusAsk {
+                    cycled: Some(3u32),
+                    tiled: vec![1, 2]
+                },
+                RouteChoice::FloatingFocus(FloatingFocus::Tiled { window: (), raise: () })
+            ),
+            FloatingFocus::Tiled { window: 1, raise: vec![1, 2] }
+        );
+        assert_eq!(family.divergences(), 5);
+        // Unfillable: the Rust answer stands.
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                DirectionalAsk::<u32> { landed: None, previous: None },
+                RouteChoice::Directional(Directional::Landed(()))
+            ),
+            Directional::Missed(Undo::NothingSelected)
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                FloatingFocusAsk::<u32> { cycled: None, tiled: vec![] },
+                RouteChoice::FloatingFocus(FloatingFocus::Tiled { window: (), raise: () })
+            ),
+            FloatingFocus::Nowhere
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                NeighbourAsk(Neighbour::<char>::NoLayout),
+                RouteChoice::Neighbour(NeighbourRoute::Enter(()))
+            ),
+            NeighbourRoute::GiveUp
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                MembershipAsk(Assignment::<u8, char>::Unknown),
+                EventRouteChoice::Membership(MembershipRemoval::FromItsTree {
+                    workspace: (),
+                    space: ()
+                })
+            ),
+            MembershipRemoval::ScrubAll
+        );
+        assert_eq!(family.divergences(), 9);
     }
 
     use rift_core::focus::plain::Desktop;

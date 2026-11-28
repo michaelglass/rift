@@ -62,6 +62,11 @@ EngineEvents := [].{
 						Settle(Stayed({ scrub, preserve }))
 					}
 				}
+			Membership(assignment) =>
+				match assignment {
+					Known => Membership(FromItsTree)
+					Unknown => Membership(ScrubAll)
+				}
 			RuleFocus(q) =>
 				match q.focus {
 					Requested(Another) => RuleFocus(Defer)
