@@ -2528,6 +2528,22 @@ pub mod displays {
     }
 }
 
+/// The layout pass's floating geometry (`rift_core::floats::choose_geometry`).
+pub mod geometry {
+    use rift_core::floats::{GeometryChoice, GeometryQuestion};
+
+    use crate::{abi, boundary, host};
+
+    /// One of the layout pass's floating geometry questions: every fact is in the question.
+    pub fn engine_geometry(question: GeometryQuestion) -> GeometryChoice {
+        let host = host();
+        let question = boundary::engine_geometry_question(question, &host);
+        // SAFETY: the question is handed to Roc, which consumes it (its lists of screens with
+        // it); the choice holds nothing refcounted.
+        boundary::engine_geometry_choice(unsafe { abi::roc_engine_geometry(question) })
+    }
+}
+
 /// The layout engine's placement choices (`rift_core::placement`).
 pub mod placement {
     use rift_core::layout::bsp_tree::Direction;

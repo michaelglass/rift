@@ -248,6 +248,12 @@ pub(crate) static PLACEMENT: Family = Family::new();
 #[cfg(feature = "roc-core")]
 pub(crate) static DISPLAYS: Family = Family::new();
 
+/// The layout pass's floating geometry (`rift_core::floats::choose_geometry`,
+/// `EngineGeometry.roc`): a floating window's frame, a fullscreen one's, where an inactive
+/// workspace's window is parked, whether a frame is parked.
+#[cfg(feature = "roc-core")]
+pub(crate) static GEOMETRY: Family = Family::new();
+
 /// The reconciler (`rift_core::RustCore` and the Roc core's `step`): every effect it decides.
 #[cfg(feature = "roc-core")]
 pub(crate) static RECONCILER: Family = Family::new();

@@ -14,6 +14,7 @@ mod evictions;
 mod floating;
 mod floats;
 mod focus;
+mod geometry;
 mod group_forest;
 mod layout;
 mod lifecycle;

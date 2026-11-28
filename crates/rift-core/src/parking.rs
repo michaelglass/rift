@@ -112,6 +112,22 @@ pub fn is_parked(screen: Rect, window: Rect, screens: &[Rect]) -> bool {
             .any(|corner| parked(screen, Extent::of(window), corner, screens) == window)
 }
 
+/// Whether a window shows on its screen or is parked off it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Visibility {
+    Shown,
+    Parked,
+}
+
+/// [`is_parked`], named.
+pub fn visibility(screen: Rect, window: Rect, screens: &[Rect]) -> Visibility {
+    if is_parked(screen, window, screens) {
+        Visibility::Parked
+    } else {
+        Visibility::Shown
+    }
+}
+
 /// Where a window of a workspace not shown on `screen` goes: parked past the bottom-right corner,
 /// at its size now ([`Extent::UNKNOWN`] when that is not known).
 pub fn inactive(screen: Rect, size_now: Option<Extent>, screens: &[Rect]) -> Rect {

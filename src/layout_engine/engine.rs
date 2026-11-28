@@ -379,6 +379,29 @@ impl LayoutEngine {
         rust
     }
 
+    /// One of the layout pass's floating geometry questions, answered in its own kind: the Rust
+    /// core's answer, and under `roc-core` the Roc core's, which decides (a difference, or an
+    /// answer of another kind, reported; the Rust answer stands).
+    fn floating_geometry<A: rift_core::floats::GeometryAsk>(ask: &A) -> A::Answer {
+        let rust = ask.answer();
+        #[cfg(feature = "roc-core")]
+        let rust = {
+            let question = ask.question();
+            let roc = rift_core_roc::geometry::engine_geometry(question.clone());
+            crate::roc_path::decided(
+                &crate::roc_path::GEOMETRY,
+                "engine_geometry",
+                &[],
+                &question,
+                rust,
+                &A::choice(&rust),
+                Ok(roc),
+                |roc| ask.of(roc),
+            )
+        };
+        rust
+    }
+
     /// One of the engine's remaining placement choices (placement, the moves, assignment, the
     /// rule outcome, a floating frame), answered in its own kind: the Rust core's answer, and
     /// under `roc-core` the Roc core's, which decides. The layout and a rule's placement and
@@ -3313,14 +3336,16 @@ impl LayoutEngine {
         let mut positions = HashMap::default();
         let core_screen = core_rect(screen);
         let core_screens: Vec<_> = all_screens.iter().copied().map(core_rect).collect();
+        let size_now = |window| {
+            get_window_frame(window).map(|frame| rift_core::parking::Extent::of(core_rect(frame)))
+        };
         let floating_frame = |window, was: Option<CGRect>| {
-            cg_rect(rift_core::floats::floating_frame(
-                core_screen,
-                was.map(core_rect),
-                get_window_frame(window)
-                    .map(|frame| rift_core::parking::Extent::of(core_rect(frame))),
-                &core_screens,
-            ))
+            cg_rect(Self::floating_geometry(&rift_core::floats::FloatingAsk {
+                screen: core_screen,
+                was: was.map(core_rect),
+                size_now: size_now(window),
+                screens: core_screens.clone(),
+            }))
         };
 
         if let Some(active_workspace_id) =
@@ -3335,11 +3360,11 @@ impl LayoutEngine {
                 {
                     system.initialize_frames(layout, screen, constraints, &|wid| {
                         get_window_frame(wid).filter(|frame| {
-                            !rift_core::parking::is_parked(
-                                core_screen,
-                                core_rect(*frame),
-                                &core_screens,
-                            )
+                            Self::floating_geometry(&rift_core::floats::ShownAsk {
+                                screen: core_screen,
+                                frame: core_rect(*frame),
+                                screens: core_screens.clone(),
+                            }) == rift_core::parking::Visibility::Shown
                         })
                     });
                 }
@@ -3419,11 +3444,11 @@ impl LayoutEngine {
 
             for (wid, frame) in &mut positions {
                 if let Some(kind) = self.floats.fullscreen_kind(*wid) {
-                    *frame = cg_rect(rift_core::floats::fullscreen_frame(
-                        crate::layout_engine::floating::core_kind(kind),
-                        core_screen,
-                        crate::layout_engine::core_gaps(gaps),
-                    ));
+                    *frame = cg_rect(Self::floating_geometry(&rift_core::floats::FullscreenAsk {
+                        kind: crate::layout_engine::floating::core_kind(kind),
+                        screen: core_screen,
+                        gaps: crate::layout_engine::core_gaps(gaps),
+                    }));
                 }
             }
         }
@@ -3444,11 +3469,12 @@ impl LayoutEngine {
                 self.floats.store_if_absent(workspace_id, wid, floating_frame(wid, candidate));
             }
 
-            let parked = rift_core::parking::inactive(
-                core_screen,
-                original_frame.map(|frame| rift_core::parking::Extent::of(core_rect(frame))),
-                &core_screens,
-            );
+            let parked = Self::floating_geometry(&rift_core::floats::InactiveAsk {
+                screen: core_screen,
+                size_now: original_frame
+                    .map(|frame| rift_core::parking::Extent::of(core_rect(frame))),
+                screens: core_screens.clone(),
+            });
             positions.insert(wid, cg_rect(parked));
         }
 
@@ -5170,6 +5196,100 @@ mod tests {
             LayoutEngine::displaying(&moving(Origin::Unassigned, here)),
             Move::Unassigned
         );
+    }
+
+    /// Every kind of floating geometry question through the engine's door; under `roc-core` the
+    /// Roc core answers too (a difference, or an answer of another kind, fails here).
+    #[test]
+    fn each_geometry_question_answers_in_its_own_kind() {
+        use rift_core::floats::{
+            FloatingAsk, FullscreenAsk, FullscreenKind, InactiveAsk, ShownAsk,
+        };
+        use rift_core::parking::{Extent, Visibility};
+        use rift_core::plain::Rect;
+        let screen = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1000.0,
+            h: 800.0,
+        };
+        let right = Rect {
+            x: 1000.0,
+            y: 0.0,
+            w: 1000.0,
+            h: 800.0,
+        };
+        let screens = vec![screen, right];
+        let was = Rect {
+            x: 100.0,
+            y: 50.0,
+            w: 300.0,
+            h: 200.0,
+        };
+        let size = Extent { w: 400.0, h: 100.0 };
+        let floating = |was| FloatingAsk {
+            screen,
+            was,
+            size_now: Some(size),
+            screens: screens.clone(),
+        };
+        assert_eq!(LayoutEngine::floating_geometry(&floating(Some(was))), was);
+        assert_eq!(LayoutEngine::floating_geometry(&floating(None)), Rect {
+            x: 300.0,
+            y: 350.0,
+            w: 400.0,
+            h: 100.0
+        });
+        let gaps = rift_core::layout::Gaps {
+            top: 10.0,
+            left: 20.0,
+            bottom: 30.0,
+            right: 40.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            LayoutEngine::floating_geometry(&FullscreenAsk {
+                kind: FullscreenKind::Full,
+                screen,
+                gaps
+            }),
+            screen
+        );
+        assert_eq!(
+            LayoutEngine::floating_geometry(&FullscreenAsk {
+                kind: FullscreenKind::WithinGaps,
+                screen,
+                gaps
+            }),
+            Rect {
+                x: 20.0,
+                y: 10.0,
+                w: 940.0,
+                h: 760.0
+            }
+        );
+        // A display to the right: the window parks past the bottom-left corner instead.
+        let parked = LayoutEngine::floating_geometry(&InactiveAsk {
+            screen,
+            size_now: Some(Extent { w: 300.0, h: 200.0 }),
+            screens: screens.clone(),
+        });
+        assert_eq!(parked, Rect {
+            x: -299.0,
+            y: 799.0,
+            w: 300.0,
+            h: 200.0
+        });
+        let shown = |frame| ShownAsk {
+            screen,
+            frame,
+            screens: screens.clone(),
+        };
+        assert_eq!(
+            LayoutEngine::floating_geometry(&shown(parked)),
+            Visibility::Parked
+        );
+        assert_eq!(LayoutEngine::floating_geometry(&shown(was)), Visibility::Shown);
     }
 
     /// Every kind of the remaining placement questions through the engine's one door, payloads

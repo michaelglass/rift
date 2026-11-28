@@ -1044,6 +1044,29 @@ Boundary := [].{
 	## A display or departure choice's answer.
 	DisplayChoice := [Rehomed(List(U64)), Resync(ResyncWire), Move(NativeMoveWire)]
 
+	# The layout pass's floating geometry (`rift_core::floats::choose_geometry`).
+
+	## A window's size: all parking reads of it.
+	ExtentWire := { w : F64, h : F64 }
+
+	MaybeExtent := [NoExtent, SomeExtent(ExtentWire)]
+
+	FloatingFrameQuestion := { screen : Rect, was : MaybeRect, size_now : MaybeExtent, screens : List(Rect) }
+
+	FullscreenFrameQuestion := { kind : FloatFullscreen, screen : Rect, gaps : Gaps }
+
+	InactiveFrameQuestion := { screen : Rect, size_now : MaybeExtent, screens : List(Rect) }
+
+	ShownQuestion := { screen : Rect, frame : Rect, screens : List(Rect) }
+
+	## One of the layout pass's floating geometry questions.
+	GeometryQuestion := [Floating(FloatingFrameQuestion), Fullscreen(FullscreenFrameQuestion), Inactive(InactiveFrameQuestion), Shown(ShownQuestion)]
+
+	VisibilityWire := [Shown, Parked]
+
+	## A floating geometry answer.
+	GeometryChoice := [Floating(Rect), Fullscreen(Rect), Inactive(Rect), Shown(VisibilityWire)]
+
 	# The layout engine's remaining placement choices (`rift_core::placement::choose_place`):
 	# windows and workspaces are one word each; the layout and a rule's placement and resize are
 	# tokens.

@@ -4299,6 +4299,101 @@ pub(crate) fn engine_display_choice(
 }
 
 // ---------------------------------------------------------------------------------------------
+// The layout pass's floating geometry.
+
+fn maybe_extent(size: Option<rift_core::parking::Extent>) -> abi::BoundaryMaybeExtent {
+    use abi::BoundaryMaybeExtentTag as Tag;
+    match size {
+        Some(size) => union!(
+            BoundaryMaybeExtent,
+            BoundaryMaybeExtentPayload
+                .some_extent(abi::BoundaryExtentWire { w: size.w, h: size.h }),
+            Tag::SomeExtent
+        ),
+        None => union!(
+            BoundaryMaybeExtent,
+            BoundaryMaybeExtentPayload.no_extent,
+            Tag::NoExtent
+        ),
+    }
+}
+
+pub(crate) fn engine_geometry_question(
+    question: rift_core::floats::GeometryQuestion,
+    host: &abi::RocHost,
+) -> abi::BoundaryGeometryQuestion {
+    use abi::BoundaryGeometryQuestionTag as Tag;
+    use rift_core::floats::GeometryQuestion as Q;
+    let screens = |screens: &[Rect]| {
+        let screens: Vec<_> = screens.iter().copied().map(rect).collect();
+        list(&screens, host)
+    };
+    match question {
+        Q::Floating(ask) => union!(
+            BoundaryGeometryQuestion,
+            BoundaryGeometryQuestionPayload.floating(abi::BoundaryFloatingFrameQuestion {
+                screen: rect(ask.screen),
+                was: maybe_rect(ask.was),
+                size_now: maybe_extent(ask.size_now),
+                screens: screens(&ask.screens),
+            }),
+            Tag::Floating
+        ),
+        Q::Fullscreen(ask) => union!(
+            BoundaryGeometryQuestion,
+            BoundaryGeometryQuestionPayload.fullscreen(abi::BoundaryFullscreenFrameQuestion {
+                kind: float_fullscreen(ask.kind),
+                screen: rect(ask.screen),
+                gaps: gaps(ask.gaps),
+            }),
+            Tag::Fullscreen
+        ),
+        Q::Inactive(ask) => union!(
+            BoundaryGeometryQuestion,
+            BoundaryGeometryQuestionPayload.inactive(abi::BoundaryInactiveFrameQuestion {
+                screen: rect(ask.screen),
+                size_now: maybe_extent(ask.size_now),
+                screens: screens(&ask.screens),
+            }),
+            Tag::Inactive
+        ),
+        Q::Shown(ask) => union!(
+            BoundaryGeometryQuestion,
+            BoundaryGeometryQuestionPayload.shown(abi::BoundaryShownQuestion {
+                screen: rect(ask.screen),
+                frame: rect(ask.frame),
+                screens: screens(&ask.screens),
+            }),
+            Tag::Shown
+        ),
+    }
+}
+
+pub(crate) fn engine_geometry_choice(
+    choice: abi::BoundaryGeometryChoice,
+) -> rift_core::floats::GeometryChoice {
+    use abi::BoundaryGeometryChoiceTag as Tag;
+    use rift_core::floats::GeometryChoice as C;
+    use rift_core::parking::Visibility;
+    // SAFETY: each arm reads the payload its tag names; no payload holds anything refcounted.
+    match choice.tag {
+        Tag::Floating => {
+            C::Floating(from_rect(unsafe { *choice.borrow_payload_floating_unchecked() }))
+        }
+        Tag::Fullscreen => C::Fullscreen(from_rect(unsafe {
+            *choice.borrow_payload_fullscreen_unchecked()
+        })),
+        Tag::Inactive => {
+            C::Inactive(from_rect(unsafe { *choice.borrow_payload_inactive_unchecked() }))
+        }
+        Tag::Shown => C::Shown(match unsafe { *choice.borrow_payload_shown_unchecked() } {
+            abi::BoundaryVisibilityWire::Shown => Visibility::Shown,
+            abi::BoundaryVisibilityWire::Parked => Visibility::Parked,
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The layout engine's remaining placement choices.
 
 pub(crate) fn engine_place_question(

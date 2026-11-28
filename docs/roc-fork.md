@@ -1480,6 +1480,26 @@ With E1d-2, E1d is done.
 - Plants 8/8 (core and engine), among them the visibility threshold at exactly three points,
   across and down (the first run's other survivor: a test gap, now pinned both sides).
 
+**E1e-2 (2026-11-28): the layout pass's floating geometry decides in Roc.**
+`rift_core::floats::GeometryAsk`, one per kind (`FloatingAsk` and `FullscreenAsk` → a frame,
+`InactiveAsk` → where the window parks, `ShownAsk` → `parking::Visibility::{Shown, Parked}`, the
+floating system's filter on the frames it starts from), the wire form
+`GeometryQuestion`/`GeometryChoice` behind one Roc entry (`roc_engine_geometry`,
+`roc/core/EngineGeometry.roc`, on `Geometry`'s float helpers so it is bit for bit with the Rust);
+the engine's door is `LayoutEngine::floating_geometry`, in a new family `GEOMETRY` (reported at
+exit). The screens cross as a list in the question, which Roc consumes; no answer holds anything
+refcounted.
+- Differential (`rift-core-roc/tests/suite/geometry.rs`): 20 000 random questions on screens with
+  neighbours on every side and one overlapping, frames shown, a few points from parked and parked
+  exactly where a corner puts them; each branch must be reached (parked, shown, kept, centred),
+  and every Roc allocation released. check-fast cuts it to 2000.
+- Tests: every kind through the engine's door, Roc answering.
+- Plants 9/9, among them a fullscreen question answered as an inactive one (caught at the door)
+  and the visibility read swapped in the boundary (caught by the differential).
+
+With E1e-2, E1e is done: `calculate_layout_with_groups` gathers facts and applies frames, its one
+remaining test (a hidden floating window with no stored frame gets one) a query of the floats.
+
 ### Follow-ups (named, not scheduled)
 
 - **The listing's Space as a type, not a convention.** Several engine paths
@@ -1492,7 +1512,7 @@ With E1d-2, E1d is done.
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1e-2, the floating geometry decided in Roc.
+- Next: E1f, layout mode and settings.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

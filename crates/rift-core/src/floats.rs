@@ -326,6 +326,119 @@ pub fn fullscreen_frame(
     }
 }
 
+/// The layout pass's floating geometry, as a question (the wire form a Roc core answers).
+#[derive(Debug, Clone, PartialEq)]
+pub enum GeometryQuestion {
+    Floating(FloatingAsk),
+    Fullscreen(FullscreenAsk),
+    Inactive(InactiveAsk),
+    Shown(ShownAsk),
+}
+
+/// A floating geometry answer, in its wire form.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GeometryChoice {
+    Floating(crate::plain::Rect),
+    Fullscreen(crate::plain::Rect),
+    Inactive(crate::plain::Rect),
+    Shown(crate::parking::Visibility),
+}
+
+/// [`floating_frame`]'s facts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FloatingAsk {
+    pub screen: crate::plain::Rect,
+    pub was: Option<crate::plain::Rect>,
+    pub size_now: Option<crate::parking::Extent>,
+    pub screens: Vec<crate::plain::Rect>,
+}
+
+/// [`fullscreen_frame`]'s facts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FullscreenAsk {
+    pub kind: FullscreenKind,
+    pub screen: crate::plain::Rect,
+    pub gaps: crate::layout::Gaps,
+}
+
+/// [`crate::parking::inactive`]'s facts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InactiveAsk {
+    pub screen: crate::plain::Rect,
+    pub size_now: Option<crate::parking::Extent>,
+    pub screens: Vec<crate::plain::Rect>,
+}
+
+/// [`crate::parking::visibility`]'s facts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShownAsk {
+    pub screen: crate::plain::Rect,
+    pub frame: crate::plain::Rect,
+    pub screens: Vec<crate::plain::Rect>,
+}
+
+/// The answer to `question` (the wire form's), from the functions above.
+pub fn choose_geometry(question: &GeometryQuestion) -> GeometryChoice {
+    match question {
+        GeometryQuestion::Floating(a) => GeometryChoice::Floating(a.answer()),
+        GeometryQuestion::Fullscreen(a) => GeometryChoice::Fullscreen(a.answer()),
+        GeometryQuestion::Inactive(a) => GeometryChoice::Inactive(a.answer()),
+        GeometryQuestion::Shown(a) => GeometryChoice::Shown(a.answer()),
+    }
+}
+
+/// One floating geometry question with its own answer type: its wire form, its answer's, and
+/// [`GeometryChoice`]; `of` takes only a choice of its own kind (any other: a twin's bug).
+pub trait GeometryAsk {
+    type Answer: Copy + PartialEq + std::fmt::Debug;
+
+    /// The Rust core's answer.
+    fn answer(&self) -> Self::Answer;
+
+    fn question(&self) -> GeometryQuestion;
+
+    fn choice(answer: &Self::Answer) -> GeometryChoice;
+
+    fn of(&self, choice: GeometryChoice) -> Option<Self::Answer>;
+}
+
+macro_rules! geometry_ask {
+    ($ask:ty, $kind:ident, $answer:ty, |$a:ident| $body:expr) => {
+        impl GeometryAsk for $ask {
+            type Answer = $answer;
+
+            fn answer(&self) -> $answer {
+                let $a = self;
+                $body
+            }
+
+            fn question(&self) -> GeometryQuestion { GeometryQuestion::$kind(self.clone()) }
+
+            fn choice(answer: &$answer) -> GeometryChoice { GeometryChoice::$kind(*answer) }
+
+            fn of(&self, choice: GeometryChoice) -> Option<$answer> {
+                match choice {
+                    GeometryChoice::$kind(answer) => Some(answer),
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+geometry_ask!(FloatingAsk, Floating, crate::plain::Rect, |a| floating_frame(
+    a.screen, a.was, a.size_now, &a.screens
+));
+geometry_ask!(FullscreenAsk, Fullscreen, crate::plain::Rect, |a| {
+    fullscreen_frame(a.kind, a.screen, a.gaps)
+});
+geometry_ask!(InactiveAsk, Inactive, crate::plain::Rect, |a| {
+    crate::parking::inactive(a.screen, a.size_now, &a.screens)
+});
+geometry_ask!(ShownAsk, Shown, crate::parking::Visibility, |a| {
+    crate::parking::visibility(a.screen, a.frame, &a.screens)
+});
+
 #[cfg(test)]
 mod tests {
     use super::*;
