@@ -1072,7 +1072,7 @@ impl MenuActionHandler {
     }
 
     fn choose_save_path(&self) -> Option<PathBuf> {
-        let panel = SavePanel::new(&Ui::new(MainThreadMarker::new()?)).filename("layout.ron");
+        let panel = SavePanel::new(&Ui::new(crate::sys::main_thread()?)).filename("layout.ron");
         self.set_default_layout_directory(panel.ns_save_panel());
         Self::restrict_to_layout_files(panel.ns_save_panel());
         panel.ns_save_panel().setCanCreateDirectories(true);
@@ -1080,7 +1080,7 @@ impl MenuActionHandler {
     }
 
     fn choose_layout_path(&self) -> Option<PathBuf> {
-        let panel = OpenPanel::new(&Ui::new(MainThreadMarker::new()?)).files();
+        let panel = OpenPanel::new(&Ui::new(crate::sys::main_thread()?)).files();
         self.set_default_layout_directory(panel.ns_open_panel());
         Self::restrict_to_layout_files(panel.ns_open_panel());
         panel.ns_open_panel().setAllowsMultipleSelection(false);
@@ -1091,7 +1091,7 @@ impl MenuActionHandler {
         match LayoutEngine::validate_file(path.clone()) {
             Ok(_) => Some(path),
             Err(error) => {
-                let mtm = MainThreadMarker::new()?;
+                let mtm = crate::sys::main_thread()?;
                 let alert = NSAlert::new(mtm);
                 alert.setMessageText(&NSString::from_str("Couldn’t Load Layout"));
                 alert.setInformativeText(&NSString::from_str(&format!(

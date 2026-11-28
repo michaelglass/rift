@@ -134,7 +134,7 @@ pub(super) fn recording_guard(
         let Some(model) = model.upgrade() else {
             return Err("Settings has closed".into());
         };
-        if recording && let Some(mtm) = objc2::MainThreadMarker::new() {
+        if recording && let Some(mtm) = crate::sys::main_thread() {
             crate::sys::hotkey::refresh_virtual_keymap(mtm);
         }
         let result = model

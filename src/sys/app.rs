@@ -589,7 +589,7 @@ pub(crate) fn is_own_window_focused(window: crate::actor::app::WindowId) -> bool
     if window.pid != std::process::id() as crate::actor::app::pid_t {
         return false;
     }
-    let Some(main_thread) = objc2::MainThreadMarker::new() else {
+    let Some(main_thread) = crate::sys::main_thread() else {
         return false;
     };
     let app = objc2_app_kit::NSApplication::sharedApplication(main_thread);
