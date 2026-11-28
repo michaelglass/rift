@@ -9,11 +9,10 @@ use rift_core::lifecycle::plain::{
 use rift_core::lifecycle::{
     Departure, NewWindow, OnTitleChange, RuleOutcome, RuleRun, TransientOrigin, WorkspaceMode,
 };
-mod facts;
-
-use facts::{Coin, rust, typed};
 use rift_core::plain::{Fact, wire};
 use rift_core_roc::AllocationCount;
+
+use crate::facts::{Coin, rust, typed};
 
 /// xorshift64*: deterministic, no dependency.
 struct Rng(u64);

@@ -265,7 +265,7 @@ fn the_roc_core_makes_the_remaining_placement_choices_as_the_rust_core_does() {
                 resize: rng.maybe(|_| ()),
             }),
             _ => {
-                let mut grid = |r: &mut Rng| Rect {
+                let grid = |r: &mut Rng| Rect {
                     x: 100.0 * r.below(10) as f64,
                     y: 50.0 * r.below(10) as f64,
                     w: 100.0 + 100.0 * r.below(10) as f64,

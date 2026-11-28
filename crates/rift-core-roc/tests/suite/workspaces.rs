@@ -8,9 +8,6 @@
 //! unknown workspaces, succeed workspaces into themselves and remove shown ones often enough
 //! that every refusal is met.
 
-mod facts;
-
-use facts::{Coin, rust, typed};
 use rift_core::lifecycle::WorkspaceMode;
 use rift_core::plain::{Answers, wire};
 use rift_core::workspaces::plain::{
@@ -23,6 +20,8 @@ use rift_core::workspaces::{
 };
 use rift_core_roc::AllocationCount;
 use rift_core_roc::workspaces::JoinedView;
+
+use crate::facts::{Coin, rust, typed};
 
 /// xorshift64*: deterministic, no dependency.
 struct Rng(u64);

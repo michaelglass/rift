@@ -5,6 +5,9 @@ edition = "2024"
 description = "Rift's core written in Roc (roc/core), stepped like rift-core's RustCore"
 license = "Apache-2.0"
 build = "build.rs"
+# One test binary, tests/suite (main.rs and a module per machine), not one per file: each binary
+# rebuilt and relinked the Roc archive and both cores, about 12 s each.
+autotests = false
 
 # A member of rift's workspace (cargo makes every path dependency inside it one), but empty
 # unless `roc` is on: only that feature builds the Roc app, so rift's own build never needs the
@@ -16,78 +19,6 @@ roc = ["dep:libmimalloc-sys"]
 # the allocator directly.
 count-allocations = []
 
-[[test]]
-name = "differential"
-required-features = ["roc"]
-
-[[test]]
-name = "layout"
-required-features = ["roc"]
-
-[[test]]
-name = "session"
-required-features = ["roc"]
-
-[[test]]
-name = "topology"
-required-features = ["roc"]
-
-[[test]]
-name = "lifecycle"
-required-features = ["roc"]
-
-[[test]]
-name = "focus"
-required-features = ["roc"]
-
-[[test]]
-name = "workspaces"
-required-features = ["roc"]
-
-[[test]]
-name = "placement"
-required-features = ["roc"]
-
-[[test]]
-name = "modes"
-required-features = ["roc"]
-
-[[test]]
-name = "measure"
-required-features = ["roc"]
-
-[[test]]
-name = "main_window"
-required-features = ["roc"]
-
-[[test]]
-name = "constraints"
-required-features = ["roc"]
-
-[[test]]
-name = "floats"
-required-features = ["roc"]
-
-[[test]]
-name = "bsp_tree"
-required-features = ["roc"]
-
-[[test]]
-name = "stack_tree"
-required-features = ["roc"]
-
-[[test]]
-name = "columns"
-required-features = ["roc"]
-
-[[test]]
-name = "group_forest"
-required-features = ["roc"]
-
-[[test]]
-name = "floating"
-required-features = ["roc"]
-
 [dependencies]
 rift-core = { path = "../rift-core" }
 libmimalloc-sys = { version = "0.1.39", optional = true }
@@ -98,17 +29,6 @@ libmimalloc-sys = { version = "0.1.39", optional = true }
 rift-core-roc = { path = ".", features = ["count-allocations"] }
 
 [[test]]
-name = "display_memory"
-required-features = ["roc"]
-
-[[test]]
-name = "evictions"
-required-features = ["roc"]
-
-[[test]]
-name = "cameras"
-required-features = ["roc"]
-
-[[test]]
-name = "native_memory"
+name = "suite"
+path = "tests/suite/main.rs"
 required-features = ["roc"]

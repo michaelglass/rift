@@ -87,7 +87,7 @@ impl Rng {
                 h: self.length(0.0, 2200.0),
             }
         };
-        let mut gap = |rng: &mut Self| {
+        let gap = |rng: &mut Self| {
             if rng.chance(40) {
                 0.0
             } else {

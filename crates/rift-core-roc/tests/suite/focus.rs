@@ -6,10 +6,9 @@ use rift_core::focus::plain::{
     Activation, Candidate, Desktop, DisplayFollow, Hides, Raise, RemovalQuestion, Untracked,
 };
 use rift_core::focus::{Hovered, MouseRaise, Removal, Unraised};
-mod facts;
-
-use facts::{Coin, rust, typed};
 use rift_core::plain::{Rect, WindowId, wire};
+
+use crate::facts::{Coin, rust, typed};
 
 /// xorshift64*: deterministic, no dependency.
 struct Rng(u64);

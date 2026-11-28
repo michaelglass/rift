@@ -3,15 +3,14 @@
 //! empty and repeated Spaces, Spaces that are both live and observable, displays with no id,
 //! remaps of Spaces that stayed, windows tracked twice or not at all.
 
-mod facts;
-
-use facts::{Coin, rust, typed};
 use rift_core::modes::Topology;
 use rift_core::plain::{Point, WindowId, wire};
 use rift_core::topology::plain::{Admit, Candidates, Discovered, Discovery, Quarantine, Target};
 use rift_core::topology::{
     DiscoveryStanding, Displays, EventClass, Incoming, MissionControl, Standing,
 };
+
+use crate::facts::{Coin, rust, typed};
 
 /// xorshift64*: deterministic, no dependency.
 struct Rng(u64);
