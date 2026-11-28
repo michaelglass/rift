@@ -285,6 +285,47 @@ pub fn requested_frame(
     crate::plain::Rect { x, y, w, h }
 }
 
+/// A floating window's frame on its shown workspace: where it was (its stored frame, or where the
+/// layout put it) unless that is parked off `screen`; else centred on `screen` at its size now
+/// ([`crate::parking::Extent::UNKNOWN`] when that is not known).
+pub fn floating_frame(
+    screen: crate::plain::Rect,
+    was: Option<crate::plain::Rect>,
+    size_now: Option<crate::parking::Extent>,
+    screens: &[crate::plain::Rect],
+) -> crate::plain::Rect {
+    match was {
+        Some(frame) if !crate::parking::is_parked(screen, frame, screens) => frame,
+        _ => {
+            let crate::parking::Extent { w, h } =
+                size_now.unwrap_or(crate::parking::Extent::UNKNOWN);
+            crate::plain::Rect {
+                x: screen.x + screen.w / 2.0 - w / 2.0,
+                y: screen.y + screen.h / 2.0 - h / 2.0,
+                w,
+                h,
+            }
+        }
+    }
+}
+
+/// A fullscreen floating window's frame: the whole screen, or the screen inside its outer gaps.
+pub fn fullscreen_frame(
+    kind: FullscreenKind,
+    screen: crate::plain::Rect,
+    gaps: crate::layout::Gaps,
+) -> crate::plain::Rect {
+    match kind {
+        FullscreenKind::Full => screen,
+        FullscreenKind::WithinGaps => crate::plain::Rect {
+            x: screen.x + gaps.left,
+            y: screen.y + gaps.top,
+            w: screen.w - gaps.left - gaps.right,
+            h: screen.h - gaps.top - gaps.bottom,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,6 +367,80 @@ mod tests {
         });
     }
     use crate::plain::{Rect, WindowId};
+
+    #[test]
+    fn a_floating_window_keeps_where_it_was_unless_parked_then_centres_at_its_size() {
+        let screen = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1000.0,
+            h: 800.0,
+        };
+        let was = Rect {
+            x: 100.0,
+            y: 50.0,
+            w: 300.0,
+            h: 200.0,
+        };
+        let now = crate::parking::Extent { w: 400.0, h: 100.0 };
+        let parked = crate::parking::parked(
+            screen,
+            crate::parking::Extent::of(was),
+            crate::parking::Corner::BottomRight,
+            &[screen],
+        );
+        let f = |was, now| super::floating_frame(screen, was, now, &[screen]);
+        assert_eq!(f(Some(was), Some(now)), was);
+        assert_eq!(f(Some(parked), Some(now)), Rect {
+            x: 300.0,
+            y: 350.0,
+            w: 400.0,
+            h: 100.0
+        });
+        assert_eq!(f(None, Some(now)), Rect {
+            x: 300.0,
+            y: 350.0,
+            w: 400.0,
+            h: 100.0
+        });
+        assert_eq!(f(None, None), Rect {
+            x: 250.0,
+            y: 150.0,
+            w: 500.0,
+            h: 500.0
+        });
+    }
+
+    #[test]
+    fn a_fullscreen_floating_window_takes_the_screen_or_the_screen_inside_the_gaps() {
+        let screen = Rect {
+            x: 1000.0,
+            y: 0.0,
+            w: 1000.0,
+            h: 800.0,
+        };
+        let gaps = crate::layout::Gaps {
+            top: 10.0,
+            left: 20.0,
+            bottom: 30.0,
+            right: 40.0,
+            horizontal: 99.0,
+            vertical: 99.0,
+        };
+        assert_eq!(
+            super::fullscreen_frame(FullscreenKind::Full, screen, gaps),
+            screen
+        );
+        assert_eq!(
+            super::fullscreen_frame(FullscreenKind::WithinGaps, screen, gaps),
+            Rect {
+                x: 1020.0,
+                y: 10.0,
+                w: 940.0,
+                h: 760.0
+            }
+        );
+    }
 
     type Machine = Floats<WindowId, u64, Rect>;
 

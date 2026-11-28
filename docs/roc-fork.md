@@ -1463,17 +1463,36 @@ and releases it.
 
 With E1d-2, E1d is done.
 
+**E1e-1 (2026-11-28): the layout pass's floating geometry is core functions.**
+`calculate_layout_with_groups` gathers the facts and applies the frames; it decides none of them.
+- `floats::floating_frame`: a floating window keeps where it was (its stored frame, or where the
+  layout put it) unless that is parked off the screen; else it is centred at its size now, a
+  500×500 square when that is not known. `floats::fullscreen_frame`: a fullscreen floating window
+  takes the screen, or the screen inside its outer gaps (`FullscreenKind`).
+- `parking` (new): where a window rift is not showing is parked, the geometry that was
+  `model::HiddenWindowPlacement`, now over the core's `Rect`; `HiddenWindowPlacement` is a thin
+  `CGRect` adapter over it for its other callers, and `HideCorner` is the core's `Corner`.
+  `parking::inactive`: an inactive workspace's window parks past the bottom-right corner.
+- Parking reads a window's size only, never its place (every candidate's place comes from the
+  screen), so it takes an `Extent`: the old "unknown frame at the screen's origin" carried an
+  origin nothing read. A plant on that origin survived, and the state was removed, not tested.
+  The floating fallback likewise takes the window's size now.
+- Plants 8/8 (core and engine), among them the visibility threshold at exactly three points,
+  across and down (the first run's other survivor: a test gap, now pinned both sides).
+
 ### Follow-ups (named, not scheduled)
 
 - **The listing's Space as a type, not a convention.** Several engine paths
   `expect("a listed workspace has a Space")`: the invariant lives in a convention. When the
   workspaces core is next touched, see whether the listing can hand back (workspace, Space) pairs
   so the expect disappears (the lead's note on E1d-1).
-- **Geometry as a pure core function the camera reads** (removing the `Spans` round trip): judged
-  after E1e, as the lead asked.
+- **Geometry as a pure core function the camera reads** (removing the `Spans` round trip). Judged
+  after E1e-1: not small enough to fold into E1e. The scrolling system's `Geometry` is a cache
+  with its own invalidation (`prepare_geometry`, the constraint-revision and projected-constraint
+  checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
+  `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: the build-time pass the lead asked for after E1d (measure, propose, switch nothing), then
-  E1e.
+- Next: E1e-2, the floating geometry decided in Roc.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

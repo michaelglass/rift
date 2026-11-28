@@ -52,7 +52,7 @@ impl rift_core::floats::OfApp for WindowId {
     fn app(&self) -> pid_t { self.pid }
 }
 
-fn core_kind(kind: FloatingFullscreenKind) -> rift_core::floats::FullscreenKind {
+pub(crate) fn core_kind(kind: FloatingFullscreenKind) -> rift_core::floats::FullscreenKind {
     match kind {
         FloatingFullscreenKind::Full => rift_core::floats::FullscreenKind::Full,
         FloatingFullscreenKind::WithinGaps => rift_core::floats::FullscreenKind::WithinGaps,

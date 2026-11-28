@@ -1,20 +1,8 @@
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CGPoint, CGRect};
+/// The bottom corner a window is parked past first: the core's.
+pub use rift_core::parking::Corner as HideCorner;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum HideCorner {
-    BottomLeft,
-    #[default]
-    BottomRight,
-}
-
-impl HideCorner {
-    pub fn opposite(self) -> Self {
-        match self {
-            Self::BottomLeft => Self::BottomRight,
-            Self::BottomRight => Self::BottomLeft,
-        }
-    }
-}
+use crate::layout_engine::core_geometry::{cg_rect, core_rect};
 
 /// Physical scrolling constraint, prepared once from the display topology.
 /// Free edges retain one point; edges facing another display contain the window.
@@ -78,26 +66,12 @@ impl ScrollingDisplayBounds {
     }
 }
 
-/// Pure geometry used to place inactive-workspace windows just offscreen.
+/// Where windows rift is not showing are parked, in rift's geometry: the core's
+/// [`rift_core::parking`].
 pub struct HiddenWindowPlacement;
 
 impl HiddenWindowPlacement {
-    pub(crate) const REVEAL_PX: f64 = 1.0;
-    const VISIBLE_THRESHOLD_PX: f64 = 3.0;
-
-    fn rect_for_corner(screen: CGRect, window: CGRect, corner: HideCorner) -> CGRect {
-        let x = match corner {
-            HideCorner::BottomLeft => screen.origin.x - window.size.width + Self::REVEAL_PX,
-            HideCorner::BottomRight => screen.max().x - Self::REVEAL_PX,
-        };
-        CGRect::new(CGPoint::new(x, screen.max().y - Self::REVEAL_PX), window.size)
-    }
-
-    fn intersection_area(a: CGRect, b: CGRect) -> f64 {
-        let width = (a.max().x.min(b.max().x) - a.origin.x.max(b.origin.x)).max(0.0);
-        let height = (a.max().y.min(b.max().y) - a.origin.y.max(b.origin.y)).max(0.0);
-        width * height
-    }
+    pub(crate) const REVEAL_PX: f64 = rift_core::parking::REVEAL;
 
     pub fn calculate(
         screen: CGRect,
@@ -105,46 +79,18 @@ impl HiddenWindowPlacement {
         preferred_corner: HideCorner,
         other_screens: &[CGRect],
     ) -> CGRect {
-        let overlap = |candidate: &CGRect| {
-            other_screens
-                .iter()
-                .filter(|other| **other != screen)
-                .map(|other| Self::intersection_area(*candidate, *other))
-                .sum::<f64>()
-        };
-        // A bottom corner lands on any display stacked below; parking just past the
-        // side edge, top-aligned and no taller than the display, avoids that.
-        let corners = [preferred_corner, preferred_corner.opposite()];
-        let bottom = corners.map(|corner| Self::rect_for_corner(screen, window, corner));
-        let side = bottom.map(|rect| {
-            CGRect::new(
-                CGPoint::new(rect.origin.x, screen.origin.y),
-                CGSize::new(window.size.width, window.size.height.min(screen.size.height)),
-            )
-        });
-        bottom
-            .into_iter()
-            .chain(side)
-            // Score each candidate once; a comparator otherwise rescans all
-            // displays for the current best candidate on every comparison.
-            .map(|candidate| (candidate, overlap(&candidate)))
-            .min_by(|(_, a), (_, b)| a.total_cmp(b))
-            .map(|(candidate, _)| candidate)
-            .unwrap_or(window)
+        let screens: Vec<_> = other_screens.iter().copied().map(core_rect).collect();
+        cg_rect(rift_core::parking::parked(
+            core_rect(screen),
+            rift_core::parking::Extent::of(core_rect(window)),
+            preferred_corner,
+            &screens,
+        ))
     }
 
     pub fn is_hidden(screen: CGRect, window: CGRect, other_screens: &[CGRect]) -> bool {
-        // Most parked windows expose at most a pixel. Check that inexpensive
-        // case before evaluating parking candidates against every other display.
-        let visible_width =
-            (window.max().x.min(screen.max().x) - window.origin.x.max(screen.origin.x)).max(0.0);
-        let visible_height =
-            (window.max().y.min(screen.max().y) - window.origin.y.max(screen.origin.y)).max(0.0);
-        visible_width <= Self::VISIBLE_THRESHOLD_PX
-            || visible_height <= Self::VISIBLE_THRESHOLD_PX
-            || [HideCorner::BottomLeft, HideCorner::BottomRight]
-                .into_iter()
-                .any(|corner| Self::calculate(screen, window, corner, other_screens) == window)
+        let screens: Vec<_> = other_screens.iter().copied().map(core_rect).collect();
+        rift_core::parking::is_parked(core_rect(screen), core_rect(window), &screens)
     }
 }
 
@@ -156,6 +102,12 @@ mod tests {
 
     fn rect(x: f64, y: f64, width: f64, height: f64) -> CGRect {
         CGRect::new(CGPoint::new(x, y), CGSize::new(width, height))
+    }
+
+    fn intersection_area(a: CGRect, b: CGRect) -> f64 {
+        let width = (a.max().x.min(b.max().x) - a.origin.x.max(b.origin.x)).max(0.0);
+        let height = (a.max().y.min(b.max().y) - a.origin.y.max(b.origin.y)).max(0.0);
+        width * height
     }
 
     #[test]
@@ -173,9 +125,9 @@ mod tests {
                 for x in [-3000.25, -1250.25, -200.25, 1000.25] {
                     let frame =
                         bounds.apply(rect((x * scale).round() / scale, -900.5, 499.5, 700.0));
-                    let own = HiddenWindowPlacement::intersection_area(screen, frame);
+                    let own = intersection_area(screen, frame);
                     assert!(own > 0.0);
-                    assert!(HiddenWindowPlacement::intersection_area(neighbor, frame) <= own);
+                    assert!(intersection_area(neighbor, frame) <= own);
                 }
             }
         }

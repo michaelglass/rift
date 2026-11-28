@@ -1,4 +1,4 @@
-mod core_geometry;
+pub(crate) mod core_geometry;
 pub mod engine;
 mod floating;
 pub(crate) mod graph;

@@ -18,6 +18,7 @@ pub mod lifecycle;
 pub mod main_window;
 pub mod modes;
 pub mod native_memory;
+pub mod parking;
 pub mod placement;
 pub mod plain;
 pub mod pointer;

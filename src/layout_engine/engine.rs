@@ -3310,20 +3310,17 @@ impl LayoutEngine {
     where
         F: Fn(WindowId) -> Option<CGRect>,
     {
-        use crate::model::{HiddenWindowPlacement, HideCorner};
         let mut positions = HashMap::default();
-        let center = screen.mid();
-        let floating_frame = |window, candidate: Option<CGRect>| {
-            candidate
-                .filter(|rect| !HiddenWindowPlacement::is_hidden(screen, *rect, all_screens))
-                .unwrap_or_else(|| {
-                    let size = get_window_frame(window)
-                        .map_or(CGSize::new(500.0, 500.0), |frame| frame.size);
-                    CGRect::new(
-                        CGPoint::new(center.x - size.width / 2.0, center.y - size.height / 2.0),
-                        size,
-                    )
-                })
+        let core_screen = core_rect(screen);
+        let core_screens: Vec<_> = all_screens.iter().copied().map(core_rect).collect();
+        let floating_frame = |window, was: Option<CGRect>| {
+            cg_rect(rift_core::floats::floating_frame(
+                core_screen,
+                was.map(core_rect),
+                get_window_frame(window)
+                    .map(|frame| rift_core::parking::Extent::of(core_rect(frame))),
+                &core_screens,
+            ))
         };
 
         if let Some(active_workspace_id) =
@@ -3338,7 +3335,11 @@ impl LayoutEngine {
                 {
                     system.initialize_frames(layout, screen, constraints, &|wid| {
                         get_window_frame(wid).filter(|frame| {
-                            !HiddenWindowPlacement::is_hidden(screen, *frame, all_screens)
+                            !rift_core::parking::is_parked(
+                                core_screen,
+                                core_rect(*frame),
+                                &core_screens,
+                            )
                         })
                     });
                 }
@@ -3418,19 +3419,11 @@ impl LayoutEngine {
 
             for (wid, frame) in &mut positions {
                 if let Some(kind) = self.floats.fullscreen_kind(*wid) {
-                    *frame = match kind {
-                        FloatingFullscreenKind::Full => screen,
-                        FloatingFullscreenKind::WithinGaps => {
-                            let o = &gaps.outer;
-                            CGRect::new(
-                                CGPoint::new(screen.origin.x + o.left, screen.origin.y + o.top),
-                                CGSize::new(
-                                    screen.size.width - o.left - o.right,
-                                    screen.size.height - o.top - o.bottom,
-                                ),
-                            )
-                        }
-                    };
+                    *frame = cg_rect(rift_core::floats::fullscreen_frame(
+                        crate::layout_engine::floating::core_kind(kind),
+                        core_screen,
+                        crate::layout_engine::core_gaps(gaps),
+                    ));
                 }
             }
         }
@@ -3451,15 +3444,12 @@ impl LayoutEngine {
                 self.floats.store_if_absent(workspace_id, wid, floating_frame(wid, candidate));
             }
 
-            let reference_frame = original_frame
-                .unwrap_or_else(|| CGRect::new(screen.origin, CGSize::new(500.0, 500.0)));
-            let hidden_rect = HiddenWindowPlacement::calculate(
-                screen,
-                reference_frame,
-                HideCorner::BottomRight,
-                all_screens,
+            let parked = rift_core::parking::inactive(
+                core_screen,
+                original_frame.map(|frame| rift_core::parking::Extent::of(core_rect(frame))),
+                &core_screens,
             );
-            positions.insert(wid, hidden_rect);
+            positions.insert(wid, cg_rect(parked));
         }
 
         // Membership survives native fullscreen; geometry never targets it.
