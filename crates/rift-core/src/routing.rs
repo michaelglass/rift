@@ -489,6 +489,190 @@ pub fn boundary(run: Option<f64>, excess: f64, threshold: f64) -> Boundary {
     }
 }
 
+/// A workspace step's facts (the next or previous workspace): the workspace the command's Space
+/// shows and the one the step reaches (none past the end).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepFacts<K> {
+    SpaceShowsNoWorkspace,
+    From { current: K, target: Option<K> },
+}
+
+/// A workspace step's route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step<K> {
+    Switch(K),
+    /// The step reaches no other workspace.
+    Stay,
+    Refused(StepRefusal),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepRefusal {
+    SpaceShowsNoWorkspace,
+}
+
+pub fn step<K: PartialEq>(facts: StepFacts<K>) -> Step<K> {
+    match facts {
+        StepFacts::SpaceShowsNoWorkspace => Step::Refused(StepRefusal::SpaceShowsNoWorkspace),
+        StepFacts::From { current, target: Some(target) } if target != current => {
+            Step::Switch(target)
+        }
+        StepFacts::From { .. } => Step::Stay,
+    }
+}
+
+/// A command naming a workspace (a switch to one by index, a layout set on one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Named<K> {
+    Workspace(K),
+    Refused(NamedRefusal),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamedRefusal {
+    /// The index or name resolves to no workspace.
+    NoSuchWorkspace,
+    /// No workspace was named and the command's Space shows none.
+    SpaceShowsNoWorkspace,
+}
+
+/// How a command names its workspace: resolved from what it said, or the one its Space shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Naming<K> {
+    Said(Option<K>),
+    Shown(Option<K>),
+}
+
+pub fn named<K>(naming: Naming<K>) -> Named<K> {
+    match naming {
+        Naming::Said(Some(k)) | Naming::Shown(Some(k)) => Named::Workspace(k),
+        Naming::Said(None) => Named::Refused(NamedRefusal::NoSuchWorkspace),
+        Naming::Shown(None) => Named::Refused(NamedRefusal::SpaceShowsNoWorkspace),
+    }
+}
+
+/// A window move to a workspace, its facts as far as they go: the window (the one named, else the
+/// focused one), the workspace it is in, the Space that workspace is on (`S`, the engine's: it
+/// never crosses), and the target the command resolves to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveFacts<W, K, S> {
+    /// The window named or focused is none, or one rift may not move (unassigned, claimed).
+    NoMovableWindow,
+    /// The window's workspace is on no Space.
+    WorkspaceOnNoSpace,
+    Resolved {
+        window: W,
+        from: K,
+        on: S,
+        to: Option<K>,
+    },
+}
+
+/// A window move's route, before the move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Move<W, K, S> {
+    Relocate { window: W, from: K, on: S, to: K },
+    Refused(MoveRefusal),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveRefusal {
+    NoMovableWindow,
+    WorkspaceOnNoSpace,
+    NoSuchWorkspace,
+    /// The window is in the target workspace already.
+    AlreadyThere,
+}
+
+pub fn window_move<W, K: PartialEq, S>(facts: MoveFacts<W, K, S>) -> Move<W, K, S> {
+    match facts {
+        MoveFacts::NoMovableWindow => Move::Refused(MoveRefusal::NoMovableWindow),
+        MoveFacts::WorkspaceOnNoSpace => Move::Refused(MoveRefusal::WorkspaceOnNoSpace),
+        MoveFacts::Resolved { to: None, .. } => Move::Refused(MoveRefusal::NoSuchWorkspace),
+        MoveFacts::Resolved { from, to: Some(to), .. } if to == from => {
+            Move::Refused(MoveRefusal::AlreadyThere)
+        }
+        MoveFacts::Resolved { window, from, on, to: Some(to) } => {
+            Move::Relocate { window, from, on, to }
+        }
+    }
+}
+
+/// Whether a window move takes the user along to the target workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Follow {
+    Follow,
+    Stay,
+}
+
+/// Whether the target workspace is on another Space than the one the window left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Across {
+    OtherSpace,
+    SameSpace,
+}
+
+/// Whether the moved window can be placed (shown and focused) where it went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placeable {
+    Placeable,
+    Unplaceable,
+}
+
+/// The windows left in the workspace the window left, as the move reads them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Remaining<W> {
+    First(W),
+    Empty,
+}
+
+/// Which of the two workspaces the window's former Space shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown<W> {
+    /// The target: the window arrives in view.
+    Target,
+    /// The workspace it left, and what remains there.
+    Source(Remaining<W>),
+    Neither,
+}
+
+/// What a window move does once the window has moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moved<W> {
+    /// The target is shown and the user follows it (the window focused if it can be placed); a
+    /// move across Spaces transfers the window.
+    Followed {
+        across: Across,
+        placeable: Placeable,
+    },
+    /// Not following, to another Space: the window is transferred.
+    Sent,
+    /// The window cannot be placed: nothing more.
+    Unplaceable,
+    /// The target is the shown workspace: the window is focused.
+    IntoShown,
+    /// The window left the shown workspace: focus clears there, then moves to what remains, or,
+    /// with nothing left, the target remembers the window.
+    OutOfShown(Remaining<W>),
+    /// Neither workspace is shown: the target remembers the window.
+    BetweenHidden,
+}
+
+pub fn moved<W>(follow: Follow, across: Across, placeable: Placeable, shown: Shown<W>) -> Moved<W> {
+    match (follow, across, placeable, shown) {
+        (Follow::Follow, across, placeable, _) => Moved::Followed { across, placeable },
+        (Follow::Stay, Across::OtherSpace, _, _) => Moved::Sent,
+        (Follow::Stay, Across::SameSpace, Placeable::Unplaceable, _) => Moved::Unplaceable,
+        (Follow::Stay, Across::SameSpace, Placeable::Placeable, Shown::Target) => Moved::IntoShown,
+        (Follow::Stay, Across::SameSpace, Placeable::Placeable, Shown::Source(remaining)) => {
+            Moved::OutOfShown(remaining)
+        }
+        (Follow::Stay, Across::SameSpace, Placeable::Placeable, Shown::Neither) => {
+            Moved::BetweenHidden
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -666,6 +850,103 @@ mod tests {
         assert_eq!(
             spill(false, Some(Mode::Bsp), Toward::End),
             Spill::Spill(Order::AsIs)
+        );
+    }
+
+    #[test]
+    fn a_workspace_step_switches_only_to_another_workspace() {
+        assert_eq!(
+            step(StepFacts::<u8>::SpaceShowsNoWorkspace),
+            Step::Refused(StepRefusal::SpaceShowsNoWorkspace)
+        );
+        assert_eq!(
+            step(StepFacts::From { current: 1u8, target: Some(2) }),
+            Step::Switch(2)
+        );
+        assert_eq!(
+            step(StepFacts::From { current: 1u8, target: Some(1) }),
+            Step::Stay
+        );
+        assert_eq!(step(StepFacts::From { current: 1u8, target: None }), Step::Stay);
+    }
+
+    #[test]
+    fn a_named_workspace_says_why_it_is_missing() {
+        assert_eq!(named(Naming::Said(Some(3u8))), Named::Workspace(3));
+        assert_eq!(named(Naming::Shown(Some(3u8))), Named::Workspace(3));
+        assert_eq!(
+            named(Naming::<u8>::Said(None)),
+            Named::Refused(NamedRefusal::NoSuchWorkspace)
+        );
+        assert_eq!(
+            named(Naming::<u8>::Shown(None)),
+            Named::Refused(NamedRefusal::SpaceShowsNoWorkspace)
+        );
+    }
+
+    #[test]
+    fn a_window_move_is_refused_for_what_is_missing_or_already_true() {
+        let resolved = |to| MoveFacts::Resolved {
+            window: 9u32,
+            from: 1u8,
+            on: 'a',
+            to,
+        };
+        assert_eq!(window_move(resolved(Some(2))), Move::Relocate {
+            window: 9,
+            from: 1,
+            on: 'a',
+            to: 2
+        });
+        assert_eq!(
+            window_move(resolved(Some(1))),
+            Move::Refused(MoveRefusal::AlreadyThere)
+        );
+        assert_eq!(
+            window_move(resolved(None)),
+            Move::Refused(MoveRefusal::NoSuchWorkspace)
+        );
+        assert_eq!(
+            window_move(MoveFacts::<u32, u8, char>::NoMovableWindow),
+            Move::Refused(MoveRefusal::NoMovableWindow)
+        );
+        assert_eq!(
+            window_move(MoveFacts::<u32, u8, char>::WorkspaceOnNoSpace),
+            Move::Refused(MoveRefusal::WorkspaceOnNoSpace)
+        );
+    }
+
+    #[test]
+    fn a_moved_window_is_followed_sent_focused_or_remembered() {
+        use Across::{OtherSpace, SameSpace};
+        use Placeable::Unplaceable;
+        let (follow, stay) = (Follow::Follow, Follow::Stay);
+        let placeable = Placeable::Placeable;
+        let m = |f, a, p, s: Shown<u32>| moved(f, a, p, s);
+        assert_eq!(
+            m(follow, SameSpace, Unplaceable, Shown::Neither),
+            Moved::Followed {
+                across: SameSpace,
+                placeable: Unplaceable
+            }
+        );
+        assert_eq!(
+            m(follow, OtherSpace, placeable, Shown::Target),
+            Moved::Followed { across: OtherSpace, placeable }
+        );
+        assert_eq!(m(stay, OtherSpace, placeable, Shown::Target), Moved::Sent);
+        assert_eq!(
+            m(stay, SameSpace, Unplaceable, Shown::Target),
+            Moved::Unplaceable
+        );
+        assert_eq!(m(stay, SameSpace, placeable, Shown::Target), Moved::IntoShown);
+        assert_eq!(
+            m(stay, SameSpace, placeable, Shown::Source(Remaining::First(4))),
+            Moved::OutOfShown(Remaining::First(4))
+        );
+        assert_eq!(
+            m(stay, SameSpace, placeable, Shown::Neither),
+            Moved::BetweenHidden
         );
     }
 

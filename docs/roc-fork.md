@@ -1621,6 +1621,26 @@ something; refusals named for what is wrong.
   plant first survived (no test sent a strip command through the engine's door), and an engine
   test now does.
 
+**E1g-2 (2026-11-28): the workspace commands route from core functions** (`rift_core::routing`,
+`handle_virtual_workspace_command` gathering the facts and carrying the routes out).
+- `step` (next and previous workspace) over `StepFacts::{SpaceShowsNoWorkspace, From { current,
+  target }}` → `Step::{Switch(k), Stay, Refused(SpaceShowsNoWorkspace)}`: a step that reaches no
+  other workspace stays.
+- `named` (a switch to an index; a layout set, on the one named or the one shown) over
+  `Naming::{Said(k?), Shown(k?)}` → `Named::{Workspace(k), Refused(NoSuchWorkspace |
+  SpaceShowsNoWorkspace)}`.
+- `window_move` over `MoveFacts::{NoMovableWindow, WorkspaceOnNoSpace, Resolved { window, from,
+  on, to }}` → `Move::{Relocate { window, from, on, to }, Refused(NoMovableWindow |
+  WorkspaceOnNoSpace | NoSuchWorkspace | AlreadyThere)}`; `on`, the Space the window leaves, is the
+  engine's token, so it is not looked up again after the route.
+- `moved`, after the move, over `Follow`, `Across`, `Placeable` and `Shown::{Target,
+  Source(Remaining::{First(w), Empty}), Neither}` → `Moved::{Followed { across, placeable }, Sent,
+  Unplaceable, IntoShown, OutOfShown(remaining), BetweenHidden}`: upstream's branches, each named.
+  The remaining windows are read before focus clears (they are the workspace's windows, which
+  focus does not touch).
+- Plants 7/7; the first run's survivor (following never focusing the window) was a core test gap,
+  now covered.
+
 ### Follow-ups (named, not scheduled)
 
 - **The listing's Space as a type, not a convention.** Several engine paths
@@ -1640,7 +1660,7 @@ something; refusals named for what is wrong.
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1g-2, the virtual-workspace commands' routes and the move plan.
+- Next: E1g-3a, `handle_command`'s routes decided in Roc.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

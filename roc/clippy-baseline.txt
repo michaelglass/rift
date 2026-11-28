@@ -140,7 +140,6 @@
 3	clippy::needless_borrow	src/common/config/tests.rs	fn binding_mode_config_rejects_bad_targets_reserved_default_and_bad_hotkeys
 1	clippy::needless_borrow	src/layout_engine/engine.rs	fn apply_focus_response
 1	clippy::needless_borrow	src/layout_engine/engine.rs	fn handle_event_inner
-2	clippy::needless_borrow	src/layout_engine/engine.rs	fn handle_virtual_workspace_command<'a>
 1	clippy::needless_borrow	src/layout_engine/engine.rs	fn move_window_to_space
 1	clippy::needless_borrow	src/layout_engine/engine.rs	fn relocate_window_with_drop
 1	clippy::needless_borrow	src/layout_engine/engine/persistence/restore.rs	fn restore_layout

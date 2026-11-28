@@ -3759,43 +3759,55 @@ impl LayoutEngine {
         let space = context.space;
         match command {
             LayoutCommand::NextWorkspace(skip_empty) | LayoutCommand::PrevWorkspace(skip_empty) => {
-                let Some(current) =
-                    self.workspaces.reading(window_store.read()).active_workspace(space)
-                else {
-                    return EventResponse::default();
-                };
+                use rift_core::routing::{Step, StepFacts};
                 let direction = if matches!(command, LayoutCommand::NextWorkspace(_)) {
                     Direction::Right
                 } else {
                     Direction::Left
                 };
-                let target = self.workspaces.reading(window_store.read()).step_workspace(
-                    context,
-                    current,
-                    *skip_empty,
-                    direction,
-                );
-                // Global targets on another display are shown there and focus follows.
-                if let Some(target) = target.filter(|&target| target != current) {
-                    return self.switch_to_workspace_id(window_store, context, target, None);
+                let facts =
+                    match self.workspaces.reading(window_store.read()).active_workspace(space) {
+                        None => StepFacts::SpaceShowsNoWorkspace,
+                        Some(current) => {
+                            StepFacts::From {
+                                current,
+                                target: self
+                                    .workspaces
+                                    .reading(window_store.read())
+                                    .step_workspace(context, current, *skip_empty, direction),
+                            }
+                        }
+                    };
+                match rift_core::routing::step(facts) {
+                    // Global targets on another display are shown there and focus follows.
+                    Step::Switch(target) => {
+                        self.switch_to_workspace_id(window_store, context, target, None)
+                    }
+                    Step::Stay | Step::Refused(_) => EventResponse::default(),
                 }
-                EventResponse::default()
             }
             LayoutCommand::SwitchToWorkspace(workspace_index) => {
-                let Some(target) = self
+                use rift_core::routing::{Named, Naming};
+                let said = self
                     .workspaces
                     .reading(window_store.read())
                     .resolve_workspace(context, &WorkspaceSelector::Index(*workspace_index))
-                else {
-                    return EventResponse::default();
-                };
-                self.switch_to_workspace_id(window_store, context, target.id, None)
+                    .map(|target| target.id);
+                match rift_core::routing::named(Naming::Said(said)) {
+                    Named::Workspace(target) => {
+                        self.switch_to_workspace_id(window_store, context, target, None)
+                    }
+                    Named::Refused(_) => EventResponse::default(),
+                }
             }
             LayoutCommand::MoveWindowToWorkspace {
                 workspace,
                 follow,
                 window_id: maybe_id,
             } => {
+                use rift_core::routing::{
+                    Across, Follow, Move, MoveFacts, Moved, Placeable, Remaining, Shown,
+                };
                 let window = match maybe_id {
                     Some(index) => {
                         self.workspaces.reading(window_store.read()).resolve_window_index(
@@ -3806,50 +3818,57 @@ impl LayoutEngine {
                     }
                     None => self.floats.focused(),
                 };
-                let Some(focused_window) =
-                    window.filter(|&window| window_store.read().can_move_assigned_window(window))
-                else {
-                    return EventResponse::default();
-                };
-                let current_workspace_id =
-                    window_store.read().workspace_for_window(focused_window).unwrap();
-                let Some(op_space) = self
-                    .workspaces
-                    .reading(window_store.read())
-                    .workspace_space(current_workspace_id)
-                else {
-                    return EventResponse::default();
-                };
-                let target_workspace_id = match workspace {
-                    WorkspaceSelector::Name(name) if name == "next" || name == "prev" => {
-                        let direction = if name == "next" {
-                            Direction::Right
-                        } else {
-                            Direction::Left
-                        };
-                        self.workspaces.reading(window_store.read()).step_workspace(
-                            WorkspaceContext {
-                                space: op_space,
-                                visible: context.visible,
-                            },
-                            current_workspace_id,
-                            None,
-                            direction,
-                        )
+                let facts = match window
+                    .filter(|&window| window_store.read().can_move_assigned_window(window))
+                {
+                    None => MoveFacts::NoMovableWindow,
+                    Some(window) => {
+                        let from = window_store
+                            .read()
+                            .workspace_for_window(window)
+                            .expect("a movable window is assigned to a workspace");
+                        match self.workspaces.reading(window_store.read()).workspace_space(from) {
+                            None => MoveFacts::WorkspaceOnNoSpace,
+                            Some(on) => {
+                                let to = match workspace {
+                                    WorkspaceSelector::Name(name)
+                                        if name == "next" || name == "prev" =>
+                                    {
+                                        let direction = if name == "next" {
+                                            Direction::Right
+                                        } else {
+                                            Direction::Left
+                                        };
+                                        self.workspaces.reading(window_store.read()).step_workspace(
+                                            WorkspaceContext {
+                                                space: on,
+                                                visible: context.visible,
+                                            },
+                                            from,
+                                            None,
+                                            direction,
+                                        )
+                                    }
+                                    selector => self
+                                        .workspaces
+                                        .reading(window_store.read())
+                                        .resolve_workspace(context, selector)
+                                        .map(|target| target.id),
+                                };
+                                MoveFacts::Resolved { window, from, on, to }
+                            }
+                        }
                     }
-                    selector => self
-                        .workspaces
-                        .reading(window_store.read())
-                        .resolve_workspace(context, selector)
-                        .map(|target| target.id),
                 };
-                let Some(target_workspace_id) = target_workspace_id else {
+                let Move::Relocate {
+                    window: focused_window,
+                    from: current_workspace_id,
+                    on: op_space,
+                    to: target_workspace_id,
+                } = rift_core::routing::window_move(facts)
+                else {
                     return EventResponse::default();
                 };
-
-                if current_workspace_id == target_workspace_id {
-                    return EventResponse::default();
-                }
                 let target_space = self
                     .workspaces
                     .reading(window_store.read())
@@ -3864,84 +3883,99 @@ impl LayoutEngine {
                 ) {
                     return EventResponse::default();
                 }
-                let placeable = window_store.read().can_place_window(focused_window);
-                if *follow || target_space != op_space {
-                    let mut response = if *follow {
-                        self.activate_workspace(
-                            window_store,
-                            target_space,
-                            target_workspace_id,
-                            placeable.then_some(focused_window),
-                        )
-                    } else {
-                        EventResponse {
-                            changed: true,
-                            ..Default::default()
-                        }
-                    };
-                    response.changed = true;
-                    response.layout_space = Some(op_space);
-                    if target_space != op_space {
-                        response.transferred_windows.push(focused_window);
-                    }
-                    return response;
-                }
-
-                if !placeable {
-                    return EventResponse {
-                        changed: true,
-                        layout_space: Some(op_space),
-                        ..EventResponse::default()
-                    };
-                }
+                let placeable = if window_store.read().can_place_window(focused_window) {
+                    Placeable::Placeable
+                } else {
+                    Placeable::Unplaceable
+                };
+                let across = if target_space != op_space {
+                    Across::OtherSpace
+                } else {
+                    Across::SameSpace
+                };
+                let follow = if *follow {
+                    Follow::Follow
+                } else {
+                    Follow::Stay
+                };
                 let active_workspace =
                     self.workspaces.reading(window_store.read()).active_workspace(op_space);
-
-                if Some(target_workspace_id) == active_workspace {
-                    return EventResponse {
-                        changed: true,
-                        layout_space: Some(op_space),
-                        focus_window: Some(focused_window),
-                        raise_windows: vec![],
-
-                        ..EventResponse::default()
-                    };
+                let shown = if Some(target_workspace_id) == active_workspace {
+                    Shown::Target
                 } else if Some(current_workspace_id) == active_workspace {
-                    self.floats.set_focused(None);
-                    self.workspaces.set_last_focused_window(
-                        &window_store.core,
-                        op_space,
-                        current_workspace_id,
-                        None,
-                    );
-
-                    let remaining_windows = self
+                    let remaining = self
                         .workspaces
                         .reading(window_store.read())
                         .windows_in_active_workspace(window_store.read(), op_space);
-                    if let Some(&new_focus) = remaining_windows.first() {
-                        return EventResponse {
-                            changed: true,
-                            layout_space: Some(op_space),
-                            focus_window: Some(new_focus),
-                            raise_windows: vec![],
-
-                            ..EventResponse::default()
-                        };
-                    }
-                }
-
-                self.workspaces.set_last_focused_window(
-                    &window_store.core,
-                    op_space,
-                    target_workspace_id,
-                    Some(focused_window),
-                );
-
-                EventResponse {
+                    Shown::Source(match remaining.first() {
+                        Some(&first) => Remaining::First(first),
+                        None => Remaining::Empty,
+                    })
+                } else {
+                    Shown::Neither
+                };
+                let moved = EventResponse {
                     changed: true,
                     layout_space: Some(op_space),
                     ..EventResponse::default()
+                };
+                match rift_core::routing::moved(follow, across, placeable, shown) {
+                    Moved::Followed { across, placeable } => {
+                        let mut response = self.activate_workspace(
+                            window_store,
+                            target_space,
+                            target_workspace_id,
+                            (placeable == Placeable::Placeable).then_some(focused_window),
+                        );
+                        response.changed = true;
+                        response.layout_space = Some(op_space);
+                        if across == Across::OtherSpace {
+                            response.transferred_windows.push(focused_window);
+                        }
+                        response
+                    }
+                    Moved::Sent => EventResponse {
+                        transferred_windows: vec![focused_window],
+                        ..moved
+                    },
+                    Moved::Unplaceable => moved,
+                    Moved::IntoShown => EventResponse {
+                        focus_window: Some(focused_window),
+                        ..moved
+                    },
+                    Moved::OutOfShown(remaining) => {
+                        self.floats.set_focused(None);
+                        self.workspaces.set_last_focused_window(
+                            window_store.core,
+                            op_space,
+                            current_workspace_id,
+                            None,
+                        );
+                        match remaining {
+                            Remaining::First(new_focus) => EventResponse {
+                                focus_window: Some(new_focus),
+                                ..moved
+                            },
+                            Remaining::Empty => {
+                                self.workspaces.set_last_focused_window(
+                                    window_store.core,
+                                    op_space,
+                                    target_workspace_id,
+                                    Some(focused_window),
+                                );
+                                moved
+                            }
+                        }
+                    }
+                    Moved::BetweenHidden => {
+                        self.workspaces.set_last_focused_window(
+                            window_store.core,
+                            op_space,
+                            target_workspace_id,
+                            Some(focused_window),
+                        );
+                        moved
+                    }
                 }
             }
             LayoutCommand::CreateWorkspace => {
@@ -3963,15 +3997,19 @@ impl LayoutEngine {
                 self.switch_to_previous_workspace(window_store, context)
             }
             LayoutCommand::SetWorkspaceLayout { workspace, mode } => {
-                let workspace_id = if let Some(index) = workspace {
-                    self.workspaces
-                        .reading(window_store.read())
-                        .resolve_workspace(context, &WorkspaceSelector::Index(*index))
-                        .map(|target| target.id)
-                } else {
-                    self.workspaces.reading(window_store.read()).active_workspace(space)
+                use rift_core::routing::{Named, Naming};
+                let naming = match workspace {
+                    Some(index) => Naming::Said(
+                        self.workspaces
+                            .reading(window_store.read())
+                            .resolve_workspace(context, &WorkspaceSelector::Index(*index))
+                            .map(|target| target.id),
+                    ),
+                    None => Naming::Shown(
+                        self.workspaces.reading(window_store.read()).active_workspace(space),
+                    ),
                 };
-                let Some(workspace_id) = workspace_id else {
+                let Named::Workspace(workspace_id) = rift_core::routing::named(naming) else {
                     return EventResponse::default();
                 };
                 let space = self
