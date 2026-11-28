@@ -662,8 +662,11 @@ impl<W> FullscreenFocus<W> {
 pub trait RouteAsk: Sized {
     type Answer;
     type Word: Copy + PartialEq + std::fmt::Debug;
+    /// The wire this ask crosses on (the command routing's, the event routing's).
+    type Question: Copy + std::fmt::Debug;
+    type Choice: Copy + std::fmt::Debug;
 
-    fn question(&self) -> RouteQuestion;
+    fn question(&self) -> Self::Question;
 
     /// The Rust core's word: its functions on these facts with every payload left behind.
     fn word(&self) -> Self::Word;
@@ -675,14 +678,17 @@ pub trait RouteAsk: Sized {
     /// variant whose payload they do not have.
     fn fill(self, word: Self::Word) -> Result<Self::Answer, Self>;
 
-    fn choice(word: Self::Word) -> RouteChoice;
+    fn choice(word: Self::Word) -> Self::Choice;
 
     /// The word of this kind a choice holds; none for a choice of another kind.
-    fn of(choice: RouteChoice) -> Option<Self::Word>;
+    fn of(choice: Self::Choice) -> Option<Self::Word>;
 }
 
 macro_rules! route_word {
     ($kind:ident, $word:ty) => {
+        type Choice = RouteChoice;
+        type Question = RouteQuestion;
+
         fn choice(word: $word) -> RouteChoice { RouteChoice::$kind(word) }
 
         fn of(choice: RouteChoice) -> Option<$word> {

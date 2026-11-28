@@ -379,12 +379,40 @@ impl LayoutEngine {
         rust
     }
 
+    /// One of the engine's event routing questions, answered in its own kind: the Rust core's
+    /// answer, and under `roc-core` the Roc core's word, which decides, the facts' payloads (a
+    /// window, the layout found, a Space) moved into the variant it names. A different word is
+    /// reported; one of another kind, or one the facts cannot fill, leaves the Rust answer.
+    fn eventing<
+        A: rift_core::routing::RouteAsk<
+                Question = rift_core::event_routing::EventRouteQuestion,
+                Choice = rift_core::event_routing::EventRouteChoice,
+            >,
+    >(
+        ask: A,
+    ) -> A::Answer {
+        #[cfg(feature = "roc-core")]
+        {
+            let roc = rift_core_roc::event_routing::engine_event(ask.question());
+            crate::roc_path::filled(&crate::roc_path::EVENTS, "engine_event", ask, roc)
+        }
+        #[cfg(not(feature = "roc-core"))]
+        ask.answer()
+    }
+
     /// One of the engine's routing questions, answered in its own kind: the Rust core's answer,
     /// and under `roc-core` the Roc core's word, which decides: the facts' payloads (a window, the
     /// layout found, a borrowed system) are moved into the variant it names. A different word is
     /// reported; one of another kind, or one the facts cannot fill, leaves the Rust answer.
     /// Payloads never cross.
-    fn routing<A: rift_core::routing::RouteAsk>(ask: A) -> A::Answer {
+    fn routing<
+        A: rift_core::routing::RouteAsk<
+                Question = rift_core::routing::RouteQuestion,
+                Choice = rift_core::routing::RouteChoice,
+            >,
+    >(
+        ask: A,
+    ) -> A::Answer {
         #[cfg(feature = "roc-core")]
         {
             let roc = rift_core_roc::routing::engine_route(ask.question());
@@ -2385,7 +2413,10 @@ impl LayoutEngine {
                         self.workspaces.reading(windows).workspace_space(workspace)
                     })
                     .map_or(Home::Unknown, Home::Known);
-                LayoutEvent::WindowAdded(rift_core::event_routing::added_space(space, home), window)
+                LayoutEvent::WindowAdded(
+                    Self::eventing(rift_core::event_routing::AddedAsk { reported: space, home }),
+                    window,
+                )
             }
             event => event,
         }
@@ -2430,7 +2461,7 @@ impl LayoutEngine {
                 }),
                 _ => Subject::Other,
             };
-            if rift_core::event_routing::gate(subject) == Gate::ClaimHeld {
+            if Self::eventing(rift_core::event_routing::GateAsk(subject)) == Gate::ClaimHeld {
                 return EventResponse::default();
             }
         }
@@ -2698,13 +2729,15 @@ impl LayoutEngine {
                         },
                     );
                 {
-                    use rift_core::event_routing::{FocusAfterQuit, FocusedApp};
+                    use rift_core::event_routing::{FocusAfterQuit, FocusOwner};
                     let focused = match self.floats.focused() {
-                        Some(wid) if wid.pid == pid => FocusedApp::ThisApp,
-                        Some(_) => FocusedApp::OtherApp,
-                        None => FocusedApp::NoFocusedApp,
+                        Some(wid) if wid.pid == pid => FocusOwner::QuittingApp,
+                        Some(_) => FocusOwner::OtherApp,
+                        None => FocusOwner::NoFocus,
                     };
-                    if rift_core::event_routing::app_quit(focused) == FocusAfterQuit::Clear {
+                    if Self::eventing(rift_core::event_routing::AppQuitAsk(focused))
+                        == FocusAfterQuit::Clear
+                    {
                         self.floats.set_focused(None);
                     }
                 }
@@ -2791,7 +2824,7 @@ impl LayoutEngine {
                         }
                     }
                 };
-                match rift_core::event_routing::focused(placement) {
+                match Self::eventing(rift_core::event_routing::FocusedAsk(placement)) {
                     FocusedRoute::Unavailable => return EventResponse::default(),
                     FocusedRoute::Floating(wid) => {
                         self.floats.set_focused(Some(wid));
@@ -2852,7 +2885,9 @@ impl LayoutEngine {
                 } else {
                     Ordered::Visible
                 };
-                if rift_core::event_routing::resized(ordered) == Resized::IgnoredWhileHidden {
+                if Self::eventing(rift_core::event_routing::ResizedAsk(ordered))
+                    == Resized::IgnoredWhileHidden
+                {
                     return EventResponse::default();
                 }
                 self.constraints.step(rift_core::constraints::ConstraintsEvent::WidthSet {
@@ -5686,6 +5721,60 @@ mod tests {
         assert_eq!(
             LayoutEngine::displaying(&moving(Origin::Unassigned, here)),
             Move::Unassigned
+        );
+    }
+
+    /// Every kind of event routing question through the engine's door, the payloads (a window, a
+    /// layout's handle, a Space) put back; under `roc-core` the Roc core answers too.
+    #[test]
+    fn each_event_question_answers_in_its_own_kind() {
+        use rift_core::event_routing::*;
+        use rift_core::mode_switch::Mode;
+        let w = WindowId::new(7, 1);
+        assert_eq!(
+            LayoutEngine::eventing(AddedAsk {
+                reported: 1u8,
+                home: Home::Known(2)
+            }),
+            2
+        );
+        assert_eq!(
+            LayoutEngine::eventing(AddedAsk {
+                reported: 1u8,
+                home: Home::Unknown
+            }),
+            1
+        );
+        assert_eq!(
+            LayoutEngine::eventing(GateAsk(Subject::Window(ClaimState::Held))),
+            Gate::ClaimHeld
+        );
+        assert_eq!(
+            LayoutEngine::eventing(FocusedAsk(Placement::InLayout {
+                window: w,
+                at: 'L',
+                focused: FocusNow::NotFocused,
+                selection: SelectionAt::Elsewhere,
+                mode: Mode::Scrolling,
+            })),
+            FocusedRoute::Tiled {
+                window: w,
+                at: 'L',
+                select: SelectMove::Move,
+                report: Report::Changed
+            }
+        );
+        assert_eq!(
+            LayoutEngine::eventing(FocusedAsk(Placement::<WindowId, char>::Floating(w))),
+            FocusedRoute::Floating(w)
+        );
+        assert_eq!(
+            LayoutEngine::eventing(ResizedAsk(Ordered::OrderedOut)),
+            Resized::IgnoredWhileHidden
+        );
+        assert_eq!(
+            LayoutEngine::eventing(AppQuitAsk(FocusOwner::QuittingApp)),
+            FocusAfterQuit::Clear
         );
     }
 

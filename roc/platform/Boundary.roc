@@ -1242,6 +1242,49 @@ Boundary := [].{
 
 	BoundaryWire := [Hit, Running(F64)]
 
+	# The engine's event routing (`rift_core::event_routing::choose_event`): every payload (a window,
+	# the layout found, a Space) left behind.
+
+	HomeWire := [Known, Unknown]
+
+	AddedSpaceWire := [Reported, Home]
+
+	ClaimStateWire := [Held, Free]
+
+	SubjectWire := [Window(ClaimStateWire), Other]
+
+	GateWire := [Handle, ClaimHeld]
+
+	FocusNowWire := [AlreadyFocused, NotFocused]
+
+	SelectionAtWire := [IsThisWindow, Contains, Elsewhere]
+
+	InLayoutWire := { focused : FocusNowWire, selection : SelectionAtWire, mode : ModeWire }
+
+	PlacementWire := [Unavailable, Floating, NoLayout, NotInLayout, InLayout(InLayoutWire)]
+
+	SelectMoveWire := [Move, Keep]
+
+	ReportWire := [Changed, Quiet]
+
+	TiledRouteWire := { select : SelectMoveWire, report : ReportWire }
+
+	FocusedRouteWire := [Unavailable, Floating, NoLayout, NotInLayout, Tiled(TiledRouteWire)]
+
+	OrderedWire := [OrderedOut, Visible]
+
+	ResizedWire := [IgnoredWhileHidden, Apply]
+
+	FocusOwnerWire := [QuittingApp, OtherApp, NoFocus]
+
+	FocusAfterQuitWire := [Clear, Keep]
+
+	## One of the engine's event routing questions.
+	EventRouteQuestion := [Added(HomeWire), Gate(SubjectWire), Focused(PlacementWire), Resized(OrderedWire), AppQuit(FocusOwnerWire)]
+
+	## An event routing answer.
+	EventRouteChoice := [Added(AddedSpaceWire), Gate(GateWire), Focused(FocusedRouteWire), Resized(ResizedWire), AppQuit(FocusAfterQuitWire)]
+
 	## A routing answer.
 	RouteChoice := [Forgets(ForgetWire), Scroll(ScrollWire), ToggleFloat(ToggleFloatWire), Fullscreen(FullscreenWire), FocusFloating(FocusFloatingWire), Cycle(CycleWire), Select(SelectWire), Resize(ResizeWire), ModeCommand(ModeCommandWire), Placed(PlacedWire), NextInCycle(MaybeIndex), Target(TargetWire), Spill(SpillWire), Boundary(BoundaryWire), Step(StepWire), Named(NamedWire), Move(RoutedMoveWire), Moved(MovedWire)]
 

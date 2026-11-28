@@ -10,6 +10,7 @@ mod columns;
 mod constraints;
 mod differential;
 mod display_memory;
+mod event_routing;
 mod evictions;
 mod floating;
 mod floats;

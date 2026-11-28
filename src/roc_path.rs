@@ -264,6 +264,11 @@ pub(crate) static MODES: Family = Family::new();
 #[cfg(feature = "roc-core")]
 pub(crate) static ROUTES: Family = Family::new();
 
+/// The engine's event routing (`rift_core::event_routing`, `EngineEvents.roc`): what the engine
+/// does with each layout event.
+#[cfg(feature = "roc-core")]
+pub(crate) static EVENTS: Family = Family::new();
+
 /// The reconciler (`rift_core::RustCore` and the Roc core's `step`): every effect it decides.
 #[cfg(feature = "roc-core")]
 pub(crate) static RECONCILER: Family = Family::new();
@@ -322,7 +327,7 @@ pub(crate) fn filled<A: rift_core::routing::RouteAsk>(
     family: &Family,
     what: &str,
     ask: A,
-    roc: rift_core::routing::RouteChoice,
+    roc: A::Choice,
 ) -> A::Answer {
     filled_under(Report::Divergence, family, what, ask, roc)
 }
@@ -333,7 +338,7 @@ fn filled_under<A: rift_core::routing::RouteAsk>(
     family: &Family,
     what: &str,
     ask: A,
-    roc: rift_core::routing::RouteChoice,
+    roc: A::Choice,
 ) -> A::Answer {
     let rust = ask.word();
     let word = A::of(roc);
@@ -678,6 +683,46 @@ mod tests {
                 RouteChoice::Move(relocate)
             ),
             Move::Refused(MoveRefusal::AlreadyThere)
+        );
+        assert_eq!(family.divergences(), 2);
+    }
+
+    /// The event routing's words are the Roc core's too: a claim the Rust core lets through, held
+    /// by Roc, is what happens (the event ignored), counted; Roc naming the window's workspace's
+    /// Space where none is known leaves the Rust answer, counted.
+    #[test]
+    fn an_event_routing_word_is_the_roc_cores() {
+        use rift_core::event_routing::{
+            AddedAsk, AddedSpace, ClaimState, EventRouteChoice, Gate, GateAsk, Home, Subject,
+        };
+
+        use super::{Family, Report, filled_under};
+        let family = Family::new();
+        let free = GateAsk(Subject::Window(ClaimState::Free));
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                free,
+                EventRouteChoice::Gate(Gate::ClaimHeld)
+            ),
+            Gate::ClaimHeld
+        );
+        assert_eq!(family.divergences(), 1);
+        let unknown = AddedAsk {
+            reported: 4u8,
+            home: Home::Unknown,
+        };
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                unknown,
+                EventRouteChoice::Added(AddedSpace::Home)
+            ),
+            4
         );
         assert_eq!(family.divergences(), 2);
     }

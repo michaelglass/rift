@@ -5362,6 +5362,174 @@ pub(crate) fn engine_route_choice(
 }
 
 // ---------------------------------------------------------------------------------------------
+// The engine's event routing.
+
+pub(crate) fn engine_event_question(
+    question: rift_core::event_routing::EventRouteQuestion,
+) -> abi::BoundaryEventRouteQuestion {
+    use abi::BoundaryEventRouteQuestionTag as Tag;
+    use rift_core::event_routing::{
+        ClaimState, EventRouteQuestion as Q, FocusNow, FocusOwner, Home, Ordered, Placement,
+        SelectionAt, Subject,
+    };
+    match question {
+        Q::Added(home) => union!(
+            BoundaryEventRouteQuestion,
+            BoundaryEventRouteQuestionPayload.added(match home {
+                Home::Known(()) => abi::BoundaryHomeWire::Known,
+                Home::Unknown => abi::BoundaryHomeWire::Unknown,
+            }),
+            Tag::Added
+        ),
+        Q::Gate(subject) => {
+            use abi::BoundarySubjectWireTag as K;
+            let subject = match subject {
+                Subject::Window(claim) => union!(
+                    BoundarySubjectWire,
+                    BoundarySubjectWirePayload.window(match claim {
+                        ClaimState::Held => abi::BoundaryClaimStateWire::Held,
+                        ClaimState::Free => abi::BoundaryClaimStateWire::Free,
+                    }),
+                    K::Window
+                ),
+                Subject::Other => {
+                    union!(BoundarySubjectWire, BoundarySubjectWirePayload.other, K::Other)
+                }
+            };
+            union!(
+                BoundaryEventRouteQuestion,
+                BoundaryEventRouteQuestionPayload.gate(subject),
+                Tag::Gate
+            )
+        }
+        Q::Focused(placement) => {
+            use abi::BoundaryPlacementWireTag as K;
+            let placement = match placement {
+                Placement::Unavailable => {
+                    union!(
+                        BoundaryPlacementWire,
+                        BoundaryPlacementWirePayload.unavailable,
+                        K::Unavailable
+                    )
+                }
+                Placement::Floating(()) => {
+                    union!(
+                        BoundaryPlacementWire,
+                        BoundaryPlacementWirePayload.floating,
+                        K::Floating
+                    )
+                }
+                Placement::NoLayout => {
+                    union!(
+                        BoundaryPlacementWire,
+                        BoundaryPlacementWirePayload.no_layout,
+                        K::NoLayout
+                    )
+                }
+                Placement::NotInLayout => union!(
+                    BoundaryPlacementWire,
+                    BoundaryPlacementWirePayload.not_in_layout,
+                    K::NotInLayout
+                ),
+                Placement::InLayout { focused, selection, mode, .. } => union!(
+                    BoundaryPlacementWire,
+                    BoundaryPlacementWirePayload.in_layout(abi::BoundaryInLayoutWire {
+                        focused: match focused {
+                            FocusNow::AlreadyFocused => abi::BoundaryFocusNowWire::AlreadyFocused,
+                            FocusNow::NotFocused => abi::BoundaryFocusNowWire::NotFocused,
+                        },
+                        selection: match selection {
+                            SelectionAt::IsThisWindow => abi::BoundarySelectionAtWire::IsThisWindow,
+                            SelectionAt::Contains => abi::BoundarySelectionAtWire::Contains,
+                            SelectionAt::Elsewhere => abi::BoundarySelectionAtWire::Elsewhere,
+                        },
+                        mode: mode_wire(mode),
+                    }),
+                    K::InLayout
+                ),
+            };
+            union!(
+                BoundaryEventRouteQuestion,
+                BoundaryEventRouteQuestionPayload.focused(placement),
+                Tag::Focused
+            )
+        }
+        Q::Resized(ordered) => union!(
+            BoundaryEventRouteQuestion,
+            BoundaryEventRouteQuestionPayload.resized(match ordered {
+                Ordered::OrderedOut => abi::BoundaryOrderedWire::OrderedOut,
+                Ordered::Visible => abi::BoundaryOrderedWire::Visible,
+            }),
+            Tag::Resized
+        ),
+        Q::AppQuit(app) => union!(
+            BoundaryEventRouteQuestion,
+            BoundaryEventRouteQuestionPayload.app_quit(match app {
+                FocusOwner::QuittingApp => abi::BoundaryFocusOwnerWire::QuittingApp,
+                FocusOwner::OtherApp => abi::BoundaryFocusOwnerWire::OtherApp,
+                FocusOwner::NoFocus => abi::BoundaryFocusOwnerWire::NoFocus,
+            }),
+            Tag::AppQuit
+        ),
+    }
+}
+
+pub(crate) fn engine_event_choice(
+    choice: abi::BoundaryEventRouteChoice,
+) -> rift_core::event_routing::EventRouteChoice {
+    use abi::BoundaryEventRouteChoiceTag as Tag;
+    use rift_core::event_routing::{
+        AddedSpace, EventRouteChoice as C, FocusAfterQuit, FocusedRoute, Gate, Report, Resized,
+        SelectMove,
+    };
+    // SAFETY: each arm reads the payload its tag names; no payload holds anything refcounted.
+    unsafe {
+        match choice.tag {
+            Tag::Added => C::Added(match *choice.borrow_payload_added_unchecked() {
+                abi::BoundaryAddedSpaceWire::Reported => AddedSpace::Reported,
+                abi::BoundaryAddedSpaceWire::Home => AddedSpace::Home,
+            }),
+            Tag::Gate => C::Gate(match *choice.borrow_payload_gate_unchecked() {
+                abi::BoundaryGateWire::Handle => Gate::Handle,
+                abi::BoundaryGateWire::ClaimHeld => Gate::ClaimHeld,
+            }),
+            Tag::Focused => {
+                let w = *choice.borrow_payload_focused_unchecked();
+                C::Focused(match w.tag {
+                    abi::BoundaryFocusedRouteWireTag::Unavailable => FocusedRoute::Unavailable,
+                    abi::BoundaryFocusedRouteWireTag::Floating => FocusedRoute::Floating(()),
+                    abi::BoundaryFocusedRouteWireTag::NoLayout => FocusedRoute::NoLayout,
+                    abi::BoundaryFocusedRouteWireTag::NotInLayout => FocusedRoute::NotInLayout,
+                    abi::BoundaryFocusedRouteWireTag::Tiled => {
+                        let t = *w.borrow_payload_tiled_unchecked();
+                        FocusedRoute::Tiled {
+                            window: (),
+                            at: (),
+                            select: match t.select {
+                                abi::BoundarySelectMoveWire::Move => SelectMove::Move,
+                                abi::BoundarySelectMoveWire::Keep => SelectMove::Keep,
+                            },
+                            report: match t.report {
+                                abi::BoundaryReportWire::Changed => Report::Changed,
+                                abi::BoundaryReportWire::Quiet => Report::Quiet,
+                            },
+                        }
+                    }
+                })
+            }
+            Tag::Resized => C::Resized(match *choice.borrow_payload_resized_unchecked() {
+                abi::BoundaryResizedWire::IgnoredWhileHidden => Resized::IgnoredWhileHidden,
+                abi::BoundaryResizedWire::Apply => Resized::Apply,
+            }),
+            Tag::AppQuit => C::AppQuit(match *choice.borrow_payload_app_quit_unchecked() {
+                abi::BoundaryFocusAfterQuitWire::Clear => FocusAfterQuit::Clear,
+                abi::BoundaryFocusAfterQuitWire::Keep => FocusAfterQuit::Keep,
+            }),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The layout engine's remaining placement choices.
 
 pub(crate) fn engine_place_question(

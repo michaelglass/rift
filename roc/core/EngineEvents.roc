@@ -1,0 +1,65 @@
+## The engine's event routing (`rift_core::event_routing::choose_event`): what the engine does with
+## a layout event, from facts with every payload left behind (the engine puts back the window, the
+## layout found or the Space).
+
+import pf.Boundary exposing [EventRouteQuestion, EventRouteChoice, PlacementWire, FocusedRouteWire]
+
+EngineEvents := [].{
+
+	choose : EventRouteQuestion -> EventRouteChoice
+	choose = |question|
+		match question {
+			Added(home) =>
+				match home {
+					Known => Added(Home)
+					Unknown => Added(Reported)
+				}
+			Gate(subject) =>
+				match subject {
+					Window(Held) => Gate(ClaimHeld)
+					_ => Gate(Handle)
+				}
+			Focused(placement) => Focused(focused(placement))
+			Resized(ordered) =>
+				match ordered {
+					OrderedOut => Resized(IgnoredWhileHidden)
+					Visible => Resized(Apply)
+				}
+			AppQuit(quitting) =>
+				match quitting {
+					QuittingApp => AppQuit(Clear)
+					_ => AppQuit(Keep)
+				}
+		}
+
+	## A focus event: the selection moves unless the window is the focus already and the selection
+	## holds it; a moved selection is reported where frames follow it (scrolling, floating).
+	focused : PlacementWire -> FocusedRouteWire
+	focused = |placement|
+		match placement {
+			Unavailable => Unavailable
+			Floating => Floating
+			NoLayout => NoLayout
+			NotInLayout => NotInLayout
+			InLayout(at) => {
+				holds = match at.selection {
+					Elsewhere => False
+					_ => True
+				}
+				select = match at.focused {
+					AlreadyFocused => if holds Keep else Move
+					NotFocused => Move
+				}
+				moved = match at.selection {
+					IsThisWindow => False
+					_ => True
+				}
+				follows = match at.mode {
+					Scrolling => True
+					Floating => True
+					_ => False
+				}
+				Tiled({ select, report: if moved and follows Changed else Quiet })
+			}
+		}
+}

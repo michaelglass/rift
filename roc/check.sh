@@ -50,6 +50,7 @@ FAST_CUTS=(
     RIFT_ENGINE_GEOMETRY_CASES=2000 # rift-core-roc: the layout pass's floating geometry (20,000)
     RIFT_ENGINE_MODE_CASES=2000 # rift-core-roc: the engine's mode choices (20,000)
     RIFT_ENGINE_ROUTE_CASES=2000 # rift-core-roc: the engine's command routing (20,000)
+    RIFT_ENGINE_EVENT_CASES=2000 # rift-core-roc: the engine's event routing (20,000)
     RIFT_SESSION_ROUNDS=40     # rift-core-roc: the session (200)
 )
 # The full run's fuzzer budget, run as FUZZ_SHARDS processes per build: the same seeds, split by

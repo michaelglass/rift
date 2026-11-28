@@ -2561,6 +2561,21 @@ pub mod mode_switch {
     }
 }
 
+/// The engine's event routing (`rift_core::event_routing`).
+pub mod event_routing {
+    use rift_core::event_routing::{EventRouteChoice, EventRouteQuestion};
+
+    use crate::{abi, boundary};
+
+    /// One of the engine's event routing questions (`rift_core::event_routing::choose_event`):
+    /// every fact is in the question, none of them refcounted, and so is the answer.
+    pub fn engine_event(question: EventRouteQuestion) -> EventRouteChoice {
+        let question = boundary::engine_event_question(question);
+        // SAFETY: the question holds nothing refcounted; nor does the choice.
+        boundary::engine_event_choice(unsafe { abi::roc_engine_event(question) })
+    }
+}
+
 /// The engine's command routing (`rift_core::routing`).
 pub mod routing {
     use rift_core::routing::{RouteChoice, RouteQuestion};

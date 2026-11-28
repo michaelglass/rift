@@ -1708,11 +1708,25 @@ with a relocation.
   → `FocusedRoute`, each variant one to one, the selection's move and the report from `InLayout`
   alone.
 - `resized(Ordered::{OrderedOut, Visible})`; per screen the E1g `placed` route over a quiet
-  `located_place` (which `command_place` now builds on); `app_quit(FocusedApp::{ThisApp,
-  OtherApp, NoFocusedApp})` → `FocusAfterQuit`.
+  `located_place` (which `command_place` now builds on); `app_quit(FocusOwner::{QuittingApp,
+  OtherApp, NoFocus})` → `FocusAfterQuit`.
 - The writes stay effects, as approved (layout edits, floats, last focus, the native memory, the
   machine steps, the relocation, addition and removal doors, the app-rule outcome).
 - Plants 12/12.
+
+**E1h-2a (2026-11-28): the gate, added Space, focus, resize and quit decide in Roc.**
+`AddedAsk`, `GateAsk`, `FocusedAsk`, `ResizedAsk` and `AppQuitAsk` on their own wire
+(`EventRouteQuestion`/`EventRouteChoice`, `roc_engine_event`, `roc/core/EngineEvents.roc`),
+through a new door (`LayoutEngine::eventing`) in a new family `EVENTS` (reported at exit), under
+policy (a): the Roc word acts, the facts' payloads (the window, the layout found, the added
+window's Space) filled by move. `RouteAsk` now names the wire it crosses on (associated
+`Question` and `Choice`), so `roc_path::filled` serves both routings. An added window's word is
+`AddedSpace::{Reported, Home}` (decided by `added_space` on those tags); naming its workspace's
+Space where none is known is unfillable.
+- Differential (`rift-core-roc/tests/suite/event_routing.rs`): 20 000 random questions, every
+  answer (16) reached; check-fast cuts it to 2000. Tests: every kind through the door; a claim
+  Roc holds where Rust lets it through is what happens, counted.
+- Plants 9/9 (one rewritten: it left a variable unused).
 
 ### Follow-ups (named, not scheduled)
 
@@ -1733,7 +1747,7 @@ with a relocation.
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1h-2a, the gate, added Space, focus, resize and quit decided in Roc.
+- Next: E1h-2b, the observed window's mark, settling and rule focus decided in Roc.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

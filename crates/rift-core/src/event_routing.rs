@@ -336,12 +336,12 @@ pub fn resized(ordered: Ordered) -> Resized {
     }
 }
 
-/// Rift's focused window, beside an app that quit.
+/// Whose window rift has focused, beside an app that quit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FocusedApp {
-    ThisApp,
+pub enum FocusOwner {
+    QuittingApp,
     OtherApp,
-    NoFocusedApp,
+    NoFocus,
 }
 
 /// Whether an app's quit clears rift's focus.
@@ -351,10 +351,194 @@ pub enum FocusAfterQuit {
     Keep,
 }
 
-pub fn app_quit(focused: FocusedApp) -> FocusAfterQuit {
+pub fn app_quit(focused: FocusOwner) -> FocusAfterQuit {
     match focused {
-        FocusedApp::ThisApp => FocusAfterQuit::Clear,
-        FocusedApp::OtherApp | FocusedApp::NoFocusedApp => FocusAfterQuit::Keep,
+        FocusOwner::QuittingApp => FocusAfterQuit::Clear,
+        FocusOwner::OtherApp | FocusOwner::NoFocus => FocusAfterQuit::Keep,
+    }
+}
+
+/// Which Space an added window takes, as a word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddedSpace {
+    Reported,
+    Home,
+}
+
+impl<S> Home<S> {
+    pub fn map<T>(self, f: impl FnOnce(S) -> T) -> Home<T> {
+        match self {
+            Home::Known(s) => Home::Known(f(s)),
+            Home::Unknown => Home::Unknown,
+        }
+    }
+}
+
+impl<W, L> Placement<W, L> {
+    /// The placement as a word: what it is, not which window or layout.
+    pub fn word(&self) -> Placement<(), ()> {
+        match self {
+            Placement::Unavailable => Placement::Unavailable,
+            Placement::Floating(_) => Placement::Floating(()),
+            Placement::NoLayout => Placement::NoLayout,
+            Placement::NotInLayout => Placement::NotInLayout,
+            Placement::InLayout { focused, selection, mode, .. } => Placement::InLayout {
+                window: (),
+                at: (),
+                focused: *focused,
+                selection: *selection,
+                mode: *mode,
+            },
+        }
+    }
+}
+
+/// Event routing's questions, as words (the wire form a Roc core answers): every payload left
+/// behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventRouteQuestion {
+    Added(Home<()>),
+    Gate(Subject),
+    Focused(Placement<(), ()>),
+    Resized(Ordered),
+    AppQuit(FocusOwner),
+}
+
+/// An event routing answer, as words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventRouteChoice {
+    Added(AddedSpace),
+    Gate(Gate),
+    Focused(FocusedRoute<(), ()>),
+    Resized(Resized),
+    AppQuit(FocusAfterQuit),
+}
+
+/// The answer to `question`, from the functions above.
+pub fn choose_event(question: EventRouteQuestion) -> EventRouteChoice {
+    match question {
+        EventRouteQuestion::Added(home) => EventRouteChoice::Added(added_space(
+            AddedSpace::Reported,
+            home.map(|()| AddedSpace::Home),
+        )),
+        EventRouteQuestion::Gate(subject) => EventRouteChoice::Gate(gate(subject)),
+        EventRouteQuestion::Focused(placement) => EventRouteChoice::Focused(focused(placement)),
+        EventRouteQuestion::Resized(ordered) => EventRouteChoice::Resized(resized(ordered)),
+        EventRouteQuestion::AppQuit(app) => EventRouteChoice::AppQuit(app_quit(app)),
+    }
+}
+
+macro_rules! event_word {
+    ($kind:ident, $word:ty) => {
+        type Choice = EventRouteChoice;
+        type Question = EventRouteQuestion;
+
+        fn choice(word: $word) -> EventRouteChoice { EventRouteChoice::$kind(word) }
+
+        fn of(choice: EventRouteChoice) -> Option<$word> {
+            match choice {
+                EventRouteChoice::$kind(word) => Some(word),
+                _ => None,
+            }
+        }
+    };
+}
+
+/// An added window's Space: the reported one, or its workspace's (a word naming its workspace's
+/// when the facts know none is one they cannot fill).
+pub struct AddedAsk<S> {
+    pub reported: S,
+    pub home: Home<S>,
+}
+
+impl<S> crate::routing::RouteAsk for AddedAsk<S> {
+    type Answer = S;
+    type Word = AddedSpace;
+
+    event_word!(Added, AddedSpace);
+
+    fn question(&self) -> EventRouteQuestion {
+        EventRouteQuestion::Added(match &self.home {
+            Home::Known(_) => Home::Known(()),
+            Home::Unknown => Home::Unknown,
+        })
+    }
+
+    fn word(&self) -> AddedSpace {
+        let home = match &self.home {
+            Home::Known(_) => Home::Known(AddedSpace::Home),
+            Home::Unknown => Home::Unknown,
+        };
+        added_space(AddedSpace::Reported, home)
+    }
+
+    fn answer(self) -> S { added_space(self.reported, self.home) }
+
+    fn fill(self, word: AddedSpace) -> Result<S, Self> {
+        match (word, self.home) {
+            (AddedSpace::Reported, _) => Ok(self.reported),
+            (AddedSpace::Home, Home::Known(space)) => Ok(space),
+            (AddedSpace::Home, Home::Unknown) => Err(Self {
+                reported: self.reported,
+                home: Home::Unknown,
+            }),
+        }
+    }
+}
+
+/// An ask whose facts hold no payload: its word is its answer.
+macro_rules! plain_event {
+    ($ask:ident, $fact:ty, $kind:ident, $answer:ty, $f:path) => {
+        pub struct $ask(pub $fact);
+
+        impl crate::routing::RouteAsk for $ask {
+            type Answer = $answer;
+            type Word = $answer;
+
+            event_word!($kind, $answer);
+
+            fn question(&self) -> EventRouteQuestion { EventRouteQuestion::$kind(self.0) }
+
+            fn word(&self) -> $answer { $f(self.0) }
+
+            fn answer(self) -> $answer { $f(self.0) }
+
+            fn fill(self, word: $answer) -> Result<$answer, Self> { Ok(word) }
+        }
+    };
+}
+
+plain_event!(GateAsk, Subject, Gate, Gate, gate);
+plain_event!(ResizedAsk, Ordered, Resized, Resized, resized);
+plain_event!(AppQuitAsk, FocusOwner, AppQuit, FocusAfterQuit, app_quit);
+
+/// A focus event: the window and the layout found are the facts' own, moved into the route.
+pub struct FocusedAsk<W, L>(pub Placement<W, L>);
+
+impl<W, L> crate::routing::RouteAsk for FocusedAsk<W, L> {
+    type Answer = FocusedRoute<W, L>;
+    type Word = FocusedRoute<(), ()>;
+
+    event_word!(Focused, FocusedRoute<(), ()>);
+
+    fn question(&self) -> EventRouteQuestion { EventRouteQuestion::Focused(self.0.word()) }
+
+    fn word(&self) -> FocusedRoute<(), ()> { focused(self.0.word()) }
+
+    fn answer(self) -> FocusedRoute<W, L> { focused(self.0) }
+
+    fn fill(self, word: FocusedRoute<(), ()>) -> Result<FocusedRoute<W, L>, Self> {
+        match (word, self.0) {
+            (FocusedRoute::Unavailable, _) => Ok(FocusedRoute::Unavailable),
+            (FocusedRoute::NoLayout, _) => Ok(FocusedRoute::NoLayout),
+            (FocusedRoute::NotInLayout, _) => Ok(FocusedRoute::NotInLayout),
+            (FocusedRoute::Floating(()), Placement::Floating(w)) => Ok(FocusedRoute::Floating(w)),
+            (
+                FocusedRoute::Tiled { select, report, .. },
+                Placement::InLayout { window, at, .. },
+            ) => Ok(FocusedRoute::Tiled { window, at, select, report }),
+            (_, placement) => Err(Self(placement)),
+        }
     }
 }
 
@@ -502,8 +686,8 @@ mod tests {
     fn a_resize_applies_unless_the_window_is_ordered_out_and_a_quit_clears_its_apps_focus() {
         assert_eq!(resized(Ordered::OrderedOut), Resized::IgnoredWhileHidden);
         assert_eq!(resized(Ordered::Visible), Resized::Apply);
-        assert_eq!(app_quit(FocusedApp::ThisApp), FocusAfterQuit::Clear);
-        assert_eq!(app_quit(FocusedApp::OtherApp), FocusAfterQuit::Keep);
-        assert_eq!(app_quit(FocusedApp::NoFocusedApp), FocusAfterQuit::Keep);
+        assert_eq!(app_quit(FocusOwner::QuittingApp), FocusAfterQuit::Clear);
+        assert_eq!(app_quit(FocusOwner::OtherApp), FocusAfterQuit::Keep);
+        assert_eq!(app_quit(FocusOwner::NoFocus), FocusAfterQuit::Keep);
     }
 }
