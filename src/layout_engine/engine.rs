@@ -1897,11 +1897,12 @@ impl LayoutEngine {
         returning: Option<WindowId>,
     ) {
         let current = &self.workspaces[workspace];
-        let size = current.layout_state.active_size();
-        let facts = match current.layout_state.active() {
+        // The size travels with the facts: only a laid-out workspace is restored into, and its
+        // plan hands back the size it is laid out at.
+        let facts = match current.layout_state.laid() {
             None => Current::Unlaid,
-            Some(layout) => Current::Laid(
-                (current.layout_system.windows(layout, WindowQuery::All).into_iter())
+            Some((layout, size)) => Current::Laid {
+                candidates: (current.layout_system.windows(layout, WindowQuery::All).into_iter())
                     .map(|window| Candidate {
                         window,
                         in_workspace: windows
@@ -1913,7 +1914,8 @@ impl LayoutEngine {
                         floating: self.floats.is_floating(window),
                     })
                     .collect(),
-            ),
+                at: size,
+            },
         };
         let asked = MemoryEvent::RestoreAsked {
             workspace,
@@ -1923,7 +1925,7 @@ impl LayoutEngine {
         let MemoryAnswer::Restore(plan) = self.native.step(asked) else {
             return;
         };
-        let size = size.expect("a laid-out workspace has a size");
+        let size = plan.at;
         let (mut system, mut state) = plan.snapshot.restored();
         // Only a working copy is pruned: partial returns share one original arrangement.
         for &window in &plan.remove {
@@ -7402,8 +7404,14 @@ mod tests {
         assert_eq!(kept(&engine, workspace), [a, b, c]);
         let _ = engine.handle_event(&mut store.view_mut(), LayoutEvent::WindowRemoved(c));
         assert_eq!(kept(&engine, workspace), [a, b]);
+        let size = engine.workspaces[workspace].layout_state.active_size();
         engine.restore_native_layout(store.view(), workspace, None);
         assert!(engine.native.is_empty(), "every window it kept is back");
+        assert_eq!(
+            engine.workspaces[workspace].layout_state.active_size(),
+            size,
+            "restored at the size it is laid out at"
+        );
     }
 
     /// A window still in the workspace's layout but assigned to another workspace is not taken

@@ -6654,7 +6654,7 @@ fn native_current(current: Current<u64>, host: &abi::RocHost) -> abi::BoundaryNa
                 Tag::Unlaid
             )
         }
-        Current::Laid(candidates) => {
+        Current::Laid { candidates, .. } => {
             let candidates: Vec<_> = (candidates.into_iter())
                 .map(|c| abi::BoundaryNativeCandidate {
                     window: c.window,

@@ -139,6 +139,16 @@ impl WorkspaceLayoutState {
         }
     }
 
+    /// Its layout and the size it is laid out at, together, when laid out.
+    pub(crate) fn laid(&self) -> Option<(LayoutId, CGSize)> {
+        match *self {
+            WorkspaceLayoutState::Unlaid => None,
+            WorkspaceLayoutState::Laid { layout, size } => {
+                Some((layout, CGSize::new(size.width.into(), size.height.into())))
+            }
+        }
+    }
+
     pub(crate) fn active_size(&self) -> Option<CGSize> {
         match *self {
             WorkspaceLayoutState::Unlaid => None,

@@ -41,8 +41,8 @@ impl Rng {
         if self.chance(10) {
             return Current::Unlaid;
         }
-        Current::Laid(
-            (0..self.below(6))
+        Current::Laid {
+            candidates: (0..self.below(6))
                 .map(|_| Candidate {
                     window: self.window(),
                     in_workspace: self.chance(80),
@@ -50,7 +50,8 @@ impl Rng {
                     floating: self.chance(10),
                 })
                 .collect(),
-        )
+            at: (),
+        }
     }
 
     fn event(&mut self) -> MemoryEvent<u64, u64, Vec<u64>> {
@@ -152,12 +153,15 @@ fn the_roc_native_memory_steps_without_copying_its_set() {
             MemoryEvent::RestoreAsked {
                 workspace,
                 returning: None,
-                current: Current::Laid(vec![Candidate {
-                    window: 1,
-                    in_workspace: true,
-                    present: true,
-                    floating: false,
-                }]),
+                current: Current::Laid {
+                    candidates: vec![Candidate {
+                        window: 1,
+                        in_workspace: true,
+                        present: true,
+                        floating: false,
+                    }],
+                    at: (),
+                },
             }
         };
         let crossing = rust.crossing(&event);

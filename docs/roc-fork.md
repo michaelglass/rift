@@ -1831,7 +1831,7 @@ change flag, `is_window_floating`. Also noted: `observed_size` turns an absent m
 | `expect("a movable window is assigned to a workspace")` | `handle_virtual_workspace_command` | 1 | follow-up (new): `can_move_assigned_window` could hand back the assignment |
 | `expect("a snapshot it named")`, `unwrap()` (AppClosed, no message) | `edit_native_snapshots`, `handle_event_inner` | 2 | follow-up (new): the native memory could hand back the snapshots it names; the bare `unwrap` at least gets its reason |
 | `expect("a snapshot's system keeps one")` | `NativeSnapshot::updated` | 1 | permanent: a system restored from a snapshot snapshots again |
-| `expect("a laid-out workspace has a size")` | `restore_native_layout` | 1 | follow-up (new): not obviously guaranteed when the facts were `Current::Unlaid`; check or type it |
+| `expect("a laid-out workspace has a size")` | `restore_native_layout` | 1 | **gone**: unreachable (the layout state holds layout and size in one variant; only a laid-out workspace is restored into), now unrepresentable: `Current::Laid { candidates, at }` carries the size and the restore's `Plan` hands it back |
 | `unreachable!("routed above")`, three inner `unreachable!()` (resize, master, strip arms) | `handle_command` | 4 | follow-up (new): the arms could match their own variants once, leaving nothing to fall through |
 | `unreachable!` in `apply_focus_response`, `finish_native_reconcile` | | 2 | follow-up (new): each names a core answer its facts rule out; the answer types could rule it out instead |
 | `debug_assert!("a layout holds no floating window")` | `switch_workspace_layout_mode` | 1 | permanent: the invariant the floating toggle's fix established, checked in tests and the fuzzer |

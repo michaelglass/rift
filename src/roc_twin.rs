@@ -1180,7 +1180,9 @@ impl TwinnedEvictions {
 }
 
 /// The native memory as the engine holds it (engine slice E3c), over its snapshot values `S`.
-pub(crate) type RiftNative<S> = rift_core::native_memory::NativeMemory<VirtualWorkspaceId, S>;
+/// The engine's native memory: a restore hands back the size the workspace is laid out at.
+pub(crate) type RiftNative<S> =
+    rift_core::native_memory::NativeMemory<VirtualWorkspaceId, S, objc2_core_foundation::CGSize>;
 
 /// The native memory (engine slice E3c), with its Roc twin under `roc-core`. Flipped (policy (a)):
 /// the Roc core decides and owns which workspaces hold a snapshot and the reconcile batch; the
@@ -1229,8 +1231,18 @@ where S: rift_core::native_memory::Held<WindowId> + Clone + std::fmt::Debug
     /// decision, applied to the Rust machine's snapshot value.
     pub(crate) fn step(
         &mut self,
-        event: rift_core::native_memory::MemoryEvent<WindowId, VirtualWorkspaceId, S>,
-    ) -> rift_core::native_memory::MemoryAnswer<WindowId, VirtualWorkspaceId, S> {
+        event: rift_core::native_memory::MemoryEvent<
+            WindowId,
+            VirtualWorkspaceId,
+            S,
+            objc2_core_foundation::CGSize,
+        >,
+    ) -> rift_core::native_memory::MemoryAnswer<
+        WindowId,
+        VirtualWorkspaceId,
+        S,
+        objc2_core_foundation::CGSize,
+    > {
         #[cfg(feature = "roc-core")]
         let plain = native_words(self.rust.crossing(&event));
         let answer = self.rust.step(event);
@@ -1270,6 +1282,7 @@ where S: rift_core::native_memory::Held<WindowId> + Clone + std::fmt::Debug
                     };
                     MemoryAnswer::Restore(Plan {
                         snapshot: plan.snapshot,
+                        at: plan.at,
                         remove: windows(decision.remove),
                         ordered: windows(decision.ordered),
                         add: windows(decision.add),
@@ -1346,8 +1359,8 @@ fn native_words(
             returning: returning.map(|w| w.word()),
             current: match current {
                 Current::Unlaid => Current::Unlaid,
-                Current::Laid(candidates) => Current::Laid(
-                    (candidates.into_iter())
+                Current::Laid { candidates, at: () } => Current::Laid {
+                    candidates: (candidates.into_iter())
                         .map(|c| Candidate {
                             window: c.window.word(),
                             in_workspace: c.in_workspace,
@@ -1355,7 +1368,8 @@ fn native_words(
                             floating: c.floating,
                         })
                         .collect(),
-                ),
+                    at: (),
+                },
             },
             held: words(held),
         },

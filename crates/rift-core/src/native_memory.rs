@@ -38,17 +38,36 @@ pub struct Candidate<W> {
 
 /// The workspace a restore is asked for, as it is now.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Current<W> {
+pub enum Current<W, L = ()> {
     /// Not laid out: nothing to restore into.
     Unlaid,
-    /// Laid out, with its layout's windows in order.
-    Laid(Vec<Candidate<W>>),
+    /// Laid out, with its layout's windows in order, and `at`, what the host lays it out at (its
+    /// size), handed back with a restore: only a laid-out workspace is restored into.
+    Laid {
+        candidates: Vec<Candidate<W>>,
+        at: L,
+    },
+}
+
+impl<W: Clone, L> Current<W, L> {
+    /// The facts as they cross, without the host's `at`.
+    pub fn word(&self) -> Current<W> {
+        match self {
+            Current::Unlaid => Current::Unlaid,
+            Current::Laid { candidates, .. } => Current::Laid {
+                candidates: candidates.clone(),
+                at: (),
+            },
+        }
+    }
 }
 
 /// What a restore changes, applied by the host to a system built from `snapshot`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Plan<W, S> {
+pub struct Plan<W, S, L = ()> {
     pub snapshot: S,
+    /// What the host lays the restored workspace out at, as it asked.
+    pub at: L,
     /// The snapshot's windows not taken back, in the snapshot's order.
     pub remove: Vec<W>,
     /// The windows taken back, in the workspace's order.
@@ -61,7 +80,7 @@ pub struct Plan<W, S> {
 
 /// What the layout engine tells the native memory.
 #[derive(Clone, Debug, PartialEq)]
-pub enum MemoryEvent<W, Ws, S> {
+pub enum MemoryEvent<W, Ws, S, L = ()> {
     /// A departure's snapshot of `workspace` (kept only if it holds a window and none is held).
     Kept { workspace: Ws, snapshot: S },
     /// A held snapshot's value after an edit made through its system (dropped if it holds none).
@@ -78,43 +97,48 @@ pub enum MemoryEvent<W, Ws, S> {
     RestoreAsked {
         workspace: Ws,
         returning: Option<W>,
-        current: Current<W>,
+        current: Current<W, L>,
     },
 }
 
 /// What the native memory answered.
 #[derive(Clone, Debug, PartialEq)]
-pub enum MemoryAnswer<W, Ws, S> {
+pub enum MemoryAnswer<W, Ws, S, L = ()> {
     Nothing,
     /// The restore waits for the batch's end.
     Deferred,
-    Restore(Plan<W, S>),
+    Restore(Plan<W, S, L>),
     /// The workspaces whose restore waited, to restore now.
     Waited(Vec<Ws>),
 }
 
 /// Every workspace's snapshot and the reconcile batch.
 #[derive(Clone, Debug, PartialEq)]
-pub struct NativeMemory<Ws, S> {
+pub struct NativeMemory<Ws, S, L = ()> {
     snapshots: BTreeMap<Ws, S>,
     batch: Batch<Ws>,
+    /// What the host hands a restore to lay the workspace out at (its size); the machine never
+    /// holds one, it only carries it from a restore's ask to its plan.
+    at: std::marker::PhantomData<fn() -> L>,
 }
 
-impl<Ws, S> Default for NativeMemory<Ws, S> {
+impl<Ws, S, L> Default for NativeMemory<Ws, S, L> {
     fn default() -> Self {
         NativeMemory {
             snapshots: BTreeMap::new(),
             batch: Batch::Idle,
+            at: std::marker::PhantomData,
         }
     }
 }
 
-impl<Ws: Ord + Copy, S: Clone> NativeMemory<Ws, S> {
+impl<Ws: Ord + Copy, S: Clone, L> NativeMemory<Ws, S, L> {
     /// A machine holding exactly `snapshots` and `batch` (a twin's reseed).
     pub fn from_parts(snapshots: impl IntoIterator<Item = (Ws, S)>, batch: Batch<Ws>) -> Self {
         NativeMemory {
             snapshots: snapshots.into_iter().collect(),
             batch,
+            at: std::marker::PhantomData,
         }
     }
 
@@ -143,8 +167,13 @@ impl<Ws: Ord + Copy, S: Clone> NativeMemory<Ws, S> {
 
     pub fn is_empty(&self) -> bool { self.snapshots.is_empty() }
 
-    pub fn step<W: Ord + Copy>(&mut self, event: MemoryEvent<W, Ws, S>) -> MemoryAnswer<W, Ws, S>
-    where S: Held<W> {
+    pub fn step<W: Ord + Copy>(
+        &mut self,
+        event: MemoryEvent<W, Ws, S, L>,
+    ) -> MemoryAnswer<W, Ws, S, L>
+    where
+        S: Held<W>,
+    {
         match event {
             MemoryEvent::Kept { workspace, snapshot } => {
                 if !self.snapshots.contains_key(&workspace) && !snapshot.windows().is_empty() {
@@ -184,8 +213,8 @@ impl<Ws: Ord + Copy, S: Clone> NativeMemory<Ws, S> {
         &mut self,
         workspace: Ws,
         returning: Option<W>,
-        current: Current<W>,
-    ) -> MemoryAnswer<W, Ws, S>
+        current: Current<W, L>,
+    ) -> MemoryAnswer<W, Ws, S, L>
     where
         S: Held<W>,
     {
@@ -200,7 +229,7 @@ impl<Ws: Ord + Copy, S: Clone> NativeMemory<Ws, S> {
             waiting.insert(workspace);
             return MemoryAnswer::Deferred;
         }
-        let Current::Laid(candidates) = current else {
+        let Current::Laid { candidates, at } = current else {
             return MemoryAnswer::Nothing;
         };
         let mut desired = BTreeSet::new();
@@ -214,6 +243,7 @@ impl<Ws: Ord + Copy, S: Clone> NativeMemory<Ws, S> {
         }
         let plan = Plan {
             snapshot: snapshot.clone(),
+            at,
             remove: original.iter().copied().filter(|w| !desired.contains(w)).collect(),
             add: ordered.iter().copied().filter(|w| !held.contains(w)).collect(),
             ordered,
@@ -279,7 +309,7 @@ pub enum Decided<W, Ws> {
     Waited(Vec<Ws>),
 }
 
-impl<W: Clone, Ws: Clone, S> MemoryAnswer<W, Ws, S> {
+impl<W: Clone, Ws: Clone, S, L> MemoryAnswer<W, Ws, S, L> {
     pub fn decided(&self) -> Decided<W, Ws> {
         match self {
             MemoryAnswer::Nothing => Decided::Nothing,
@@ -295,7 +325,7 @@ impl<W: Clone, Ws: Clone, S> MemoryAnswer<W, Ws, S> {
     }
 }
 
-impl<Ws: Ord + Copy, S: Clone> NativeMemory<Ws, S> {
+impl<Ws: Ord + Copy, S: Clone, L> NativeMemory<Ws, S, L> {
     /// What the machine owns apart from the values.
     pub fn owned(&self) -> Owned<Ws> {
         Owned {
@@ -305,7 +335,7 @@ impl<Ws: Ord + Copy, S: Clone> NativeMemory<Ws, S> {
     }
 
     /// `event` as it crosses, read against the machine before it steps.
-    pub fn crossing<W: Clone>(&self, event: &MemoryEvent<W, Ws, S>) -> NativeEvent<W, Ws>
+    pub fn crossing<W: Clone>(&self, event: &MemoryEvent<W, Ws, S, L>) -> NativeEvent<W, Ws>
     where S: Held<W> {
         match event {
             MemoryEvent::Kept { workspace, snapshot } => NativeEvent::Kept {
@@ -324,7 +354,7 @@ impl<Ws: Ord + Copy, S: Clone> NativeMemory<Ws, S> {
                 NativeEvent::RestoreAsked {
                     workspace: *workspace,
                     returning: returning.clone(),
-                    current: current.clone(),
+                    current: current.word(),
                     held: self.get(*workspace).map(Held::windows).unwrap_or_default(),
                 }
             }
@@ -399,7 +429,10 @@ mod tests {
     }
 
     fn ask(m: &mut Memory, returning: Option<u32>, windows: &[u32]) -> MemoryAnswer<u32, u8, Kept> {
-        let current = Current::Laid(windows.iter().map(|&w| candidate(w)).collect());
+        let current = Current::Laid {
+            candidates: windows.iter().map(|&w| candidate(w)).collect(),
+            at: (),
+        };
         m.step(MemoryEvent::RestoreAsked {
             workspace: 1,
             returning,
@@ -446,15 +479,18 @@ mod tests {
         );
         assert!(m.get(1).is_some());
         // A floating, absent or foreign window is not taken back.
-        let current = Current::Laid(vec![
-            candidate(1),
-            Candidate { floating: true, ..candidate(2) },
-            Candidate { present: false, ..candidate(3) },
-            Candidate {
-                in_workspace: false,
-                ..candidate(5)
-            },
-        ]);
+        let current = Current::Laid {
+            candidates: vec![
+                candidate(1),
+                Candidate { floating: true, ..candidate(2) },
+                Candidate { present: false, ..candidate(3) },
+                Candidate {
+                    in_workspace: false,
+                    ..candidate(5)
+                },
+            ],
+            at: (),
+        };
         let answer = m.step(MemoryEvent::RestoreAsked {
             workspace: 1,
             returning: None,
