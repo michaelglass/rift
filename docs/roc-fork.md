@@ -1503,6 +1503,24 @@ refcounted.
 With E1e-2, E1e is done: `calculate_layout_with_groups` gathers facts and applies frames, its one
 remaining test (a hidden floating window with no stored frame gets one) a query of the floats.
 
+**E1f-1 (2026-11-28): layout mode and the restructuring commands are core functions**
+(`rift_core::mode_switch`, over the core's own `Mode`, the config's `LayoutMode` converted at the
+engine's edge as `FullscreenKind` is).
+- `mode_switch` (was `switch_workspace_layout_mode`'s choices) → `ModeSwitch::{Unchanged,
+  Switch(SwitchPlan)}`: a plan of `Unfloat::{Cleared(windows), Kept}` (into or out of the floating
+  mode every window's mark goes), the windows that `rejoin` in order (the old layout's, then the
+  rest in id order, less those still floating), the `Arrival::{Spread, Scrolling(Widths), Tiled}`
+  (what only one mode does: the floating spread; the scrolling width preservation and resync), and
+  the `Selection::{Restore(w), Fresh}`. The engine gathers the facts and carries the plan out.
+- `resettle` (was `update_virtual_workspace_settings`' test) → `Resettle::{Switch, Keep}`: a
+  workspace re-settles only when the default mode stayed (`DefaultMode::{Changed, Same}`), it is
+  not in the mode its rules now give, and they gave it another before.
+- `orientation_edit` (`Parent::{Stacked, Split}` → `OrientationEdit::{Restack, Toggle}`),
+  `toggled` (a stack toggle's edit: `Toggled::{Raise(windows), Next}`, unstack then stack then the
+  visible windows) and `refocus` (the selection restored only after a raise).
+- Plants 11/11. The first run's survivor (the windows outside the old layout rejoining unsorted)
+  was a test gap: an engine test now pins their id order.
+
 ### Follow-ups (named, not scheduled)
 
 - **The listing's Space as a type, not a convention.** Several engine paths
@@ -1515,7 +1533,7 @@ remaining test (a hidden floating window with no stored frame gets one) a query 
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1f, layout mode and settings.
+- Next: E1f-2, layout mode and the restructuring commands decided in Roc.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

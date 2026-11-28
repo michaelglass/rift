@@ -84,7 +84,7 @@ fi
 for probe in "dev" "size" "speed no"; do
     set -- $probe
     if ROC="$home/current/roc" roc/repros/recursive-nominal-payload/run.sh "$@" 2>/dev/null | grep -qx 7; then
-        echo "roc-bump: the recursive-nominal-payload repro passes under --opt=$1${2:+ --specialize=$2} at $latest (note it on roc-lang/roc#13581; under size, drop --specialize=yes from crates/rift-core-roc/build.rs)"
+        echo "roc-bump: the recursive-nominal-payload repro passes under --opt=$1${2:+ --specialize=$2} at $latest (tell the lead, who asks the owner before anything is posted on roc-lang/roc#13581; under size, drop --specialize=yes from crates/rift-core-roc/build.rs)"
     else
         echo "roc-bump: the recursive-nominal-payload repro still crashes under --opt=$1${2:+ --specialize=$2} at $latest"
     fi

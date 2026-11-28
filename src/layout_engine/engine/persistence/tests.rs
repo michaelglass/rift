@@ -1158,3 +1158,41 @@ fn a_window_saved_only_in_an_obsolete_layout_stays_its_workspaces_member() {
     assert!(!tree(&loaded, id).contains(&elsewhere));
     assert!(tree(&loaded, id).contains(&tiled));
 }
+
+/// Switched into the floating mode, the windows the old layout did not show (floating ones here)
+/// rejoin after its own, in id order, whatever order the workspace holds them in.
+#[test]
+fn windows_outside_the_old_layout_rejoin_a_new_mode_in_id_order() {
+    let settings = VirtualWorkspaceSettings::default();
+    let space = SpaceId::new(905);
+    let (mut engine, mut store) = fresh(&settings, &[(space, "display")]);
+    let workspace = ws(&engine, store.view(), space, 0);
+    engine.switch_workspace_layout_mode(store.view(), space, workspace, LayoutMode::Traditional);
+    let tiled = win(9, 1);
+    open(&mut engine, &mut store.view_mut(), workspace, tiled);
+    // Floating windows join the workspace, not its layout; the later id first.
+    for window in [win(8, 3), win(7, 2), win(8, 1)] {
+        store.view_mut().insert_manageable_window(window, live_state(window));
+        assert!(engine.workspaces.assign_window_to_workspace(
+            &mut store.view_mut(),
+            space,
+            window,
+            workspace
+        ));
+        engine.floats.add_floating(window);
+    }
+    assert!(engine.switch_workspace_layout_mode(
+        store.view(),
+        space,
+        workspace,
+        LayoutMode::Floating
+    ));
+    let entry = &engine.workspaces[workspace];
+    let layout = entry.active_layout().expect("the new mode's layout");
+    assert_eq!(entry.layout_system.windows(layout, WindowQuery::All), vec![
+        tiled,
+        win(7, 2),
+        win(8, 1),
+        win(8, 3)
+    ]);
+}

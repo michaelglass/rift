@@ -877,43 +877,60 @@ impl LayoutEngine {
         workspace_id: VirtualWorkspaceId,
         mode: LayoutMode,
     ) -> bool {
-        let (current_mode, selected_window, mut window_order) = {
+        use rift_core::mode_switch::{
+            Arrival, ModeSwitch, Selection, SwitchFacts, Unfloat, Widths,
+        };
+        let facts = {
             let Some(workspace) =
                 self.workspaces.reading(window_store).workspace_info(space, workspace_id)
             else {
                 return false;
             };
-            if workspace.layout_mode == mode {
-                return false;
-            }
             let old_layout = workspace.active_layout();
             let selected =
                 old_layout.and_then(|layout| workspace.layout_system.selected_window(layout));
-            let mut ordered = old_layout
+            let laid_out = old_layout
                 .map(|layout| workspace.layout_system.windows(layout, WindowQuery::All))
                 .unwrap_or_default();
-            // Keep windows hidden by stack/group selection when rebuilding into a new mode.
-            let mut hidden_windows: Vec<_> = window_store
+            // Windows hidden by stack/group selection rejoin the new mode too.
+            let mut unlaid: Vec<_> = window_store
                 .workspace_windows(workspace_id)
                 .into_iter()
-                .filter(|wid| !ordered.contains(wid))
+                .filter(|wid| !laid_out.contains(wid))
                 .collect();
-            hidden_windows.sort();
-            ordered.extend(hidden_windows);
-            (workspace.layout_mode, selected, ordered)
+            unlaid.sort();
+            let floating = (laid_out.iter().chain(&unlaid).chain(selected.as_ref()))
+                .copied()
+                .filter(|wid| self.floats.is_floating(*wid))
+                .collect();
+            SwitchFacts {
+                current: core_mode(workspace.layout_mode),
+                desired: core_mode(mode),
+                laid_out,
+                unlaid,
+                floating,
+                selected,
+                widths: if self.layout_settings.scrolling.preserve_window_sizes {
+                    Widths::Preserve
+                } else {
+                    Widths::Free
+                },
+            }
+        };
+        let plan = match rift_core::mode_switch::mode_switch(facts) {
+            ModeSwitch::Unchanged => return false,
+            ModeSwitch::Switch(plan) => plan,
         };
         self.forget_native_layout_for_workspace(workspace_id);
 
-        if current_mode == LayoutMode::Floating || mode == LayoutMode::Floating {
-            for &wid in &window_order {
+        if let Unfloat::Cleared(windows) = &plan.unfloat {
+            for &wid in windows {
                 self.floats.remove_floating(wid);
                 self.floats.remove_window(wid);
             }
         }
-        window_order.retain(|wid| !self.floats.is_floating(*wid));
-
-        if mode == LayoutMode::Scrolling && self.layout_settings.scrolling.preserve_window_sizes {
-            for &wid in &window_order {
+        if plan.arrival == Arrival::Scrolling(Widths::Preserve) {
+            for &wid in &plan.rejoin {
                 self.preserve_scrolling_window_width(window_store, wid);
             }
         }
@@ -923,22 +940,24 @@ impl LayoutEngine {
         };
         let new_layout = workspace.replace_layout_mode(mode, &self.layout_settings);
 
-        for wid in window_order {
+        for wid in plan.rejoin {
             workspace.layout_system.update(WindowChange::Add(new_layout, wid, None));
             if window_store.is_temporarily_unavailable(wid) {
                 workspace.layout_system.set_window_participation(wid, false);
             }
         }
 
-        if let LayoutSystemKind::Floating(system) = &mut workspace.layout_system {
+        if plan.arrival == Arrival::Spread
+            && let LayoutSystemKind::Floating(system) = &mut workspace.layout_system
+        {
             system.spread_initial_windows();
         }
 
-        if let Some(selected) = selected_window.filter(|wid| !self.floats.is_floating(*wid)) {
+        if let Selection::Restore(selected) = plan.selection {
             let _ = workspace.layout_system.focus(new_layout, Focus::Select(selected)).handled;
         }
 
-        if mode == LayoutMode::Scrolling {
+        if let Arrival::Scrolling(_) = plan.arrival {
             self.sync_scrolling_widths_for_space(window_store, space);
         }
 
@@ -963,14 +982,23 @@ impl LayoutEngine {
         layout: LayoutId,
         default_orientation: crate::common::config::StackDefaultOrientation,
     ) -> EventResponse {
-        if system.parent_of_selection_is_stacked(layout) {
-            let toggled_windows = system
-                .edit(layout, LayoutEdit::Group(GroupEdit::Stack(default_orientation)))
-                .into_windows();
-            return Self::response_for_raised_windows(toggled_windows);
+        use rift_core::mode_switch::{OrientationEdit, Parent};
+        let parent = if system.parent_of_selection_is_stacked(layout) {
+            Parent::Stacked
+        } else {
+            Parent::Split
+        };
+        match rift_core::mode_switch::orientation_edit(parent) {
+            OrientationEdit::Restack => Self::response_for_raised_windows(
+                system
+                    .edit(layout, LayoutEdit::Group(GroupEdit::Stack(default_orientation)))
+                    .into_windows(),
+            ),
+            OrientationEdit::Toggle => {
+                system.edit(layout, LayoutEdit::ToggleOrientation).discard();
+                EventResponse::default()
+            }
         }
-        system.edit(layout, LayoutEdit::ToggleOrientation).discard();
-        EventResponse::default()
     }
 
     fn toggle_stack_for_workspace(
@@ -979,30 +1007,31 @@ impl LayoutEngine {
         layout: LayoutId,
         default_orientation: crate::common::config::StackDefaultOrientation,
     ) -> EventResponse {
+        use rift_core::mode_switch::{Selection, Toggled};
         let system = &mut self.workspaces[workspace_id].layout_system;
         let selected_window = system.selected_window(layout);
-        let unstacked_windows = system
+        let unstacked = system
             .edit(
                 layout,
                 LayoutEdit::Group(GroupEdit::Unstack(default_orientation)),
             )
             .into_windows();
-        let raised_windows = if !unstacked_windows.is_empty() {
-            unstacked_windows
-        } else {
-            let stacked_windows = system
-                .edit(layout, LayoutEdit::Group(GroupEdit::Stack(default_orientation)))
-                .into_windows();
-            if !stacked_windows.is_empty() {
-                stacked_windows
-            } else {
-                system.windows(layout, WindowQuery::Visible)
+        let raised_windows = match rift_core::mode_switch::toggled(unstacked) {
+            Toggled::Raise(windows) => windows,
+            Toggled::Next => {
+                let stacked = system
+                    .edit(layout, LayoutEdit::Group(GroupEdit::Stack(default_orientation)))
+                    .into_windows();
+                match rift_core::mode_switch::toggled(stacked) {
+                    Toggled::Raise(windows) => windows,
+                    Toggled::Next => system.windows(layout, WindowQuery::Visible),
+                }
             }
         };
 
+        let refocus = rift_core::mode_switch::refocus(&raised_windows, selected_window);
         let mut response = Self::response_for_raised_windows(raised_windows);
-        if response.changed
-            && let Some(selected_window) = selected_window
+        if let Selection::Restore(selected_window) = refocus
             && system.focus(layout, Focus::Select(selected_window)).handled
         {
             response.focus_window = Some(selected_window);
@@ -1097,10 +1126,17 @@ impl LayoutEngine {
                 continue;
             };
             let desired = self.workspaces.resolve_layout_mode_for_workspace(index, &workspace.name);
-            if !mode_changed
-                && workspace.layout_mode() != desired
-                && previous_modes.get(&id).is_some_and(|previous| *previous != desired)
-            {
+            let resettle = rift_core::mode_switch::resettle(
+                if mode_changed {
+                    rift_core::mode_switch::DefaultMode::Changed
+                } else {
+                    rift_core::mode_switch::DefaultMode::Same
+                },
+                core_mode(workspace.layout_mode()),
+                core_mode(desired),
+                previous_modes.get(&id).copied().map(core_mode),
+            );
+            if resettle == rift_core::mode_switch::Resettle::Switch {
                 self.switch_workspace_layout_mode(window_store.read(), space, id, desired);
             }
         }
@@ -4522,6 +4558,19 @@ impl LayoutEngine {
                 self.store_floating_position(workspace, window, frame);
             }
         }
+    }
+}
+
+/// The config's layout mode, as the core reads it.
+fn core_mode(mode: LayoutMode) -> rift_core::mode_switch::Mode {
+    use rift_core::mode_switch::Mode;
+    match mode {
+        LayoutMode::Traditional => Mode::Traditional,
+        LayoutMode::Bsp => Mode::Bsp,
+        LayoutMode::Stack => Mode::Stack,
+        LayoutMode::MasterStack => Mode::MasterStack,
+        LayoutMode::Scrolling => Mode::Scrolling,
+        LayoutMode::Floating => Mode::Floating,
     }
 }
 

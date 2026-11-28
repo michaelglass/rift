@@ -16,6 +16,7 @@ pub mod focus;
 pub mod layout;
 pub mod lifecycle;
 pub mod main_window;
+pub mod mode_switch;
 pub mod modes;
 pub mod native_memory;
 pub mod parking;
