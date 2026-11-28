@@ -1739,8 +1739,102 @@ commit or deferral with no request is one the facts cannot fill.
   commit where Rust defers is what happens, the window moved in, counted.
 - Plants 9/9.
 
-With E1h-2b, E1h is done, and with it E1: every decision the E1-0 inventory found in
-`engine.rs` now asks a core, the Roc core deciding (policy (a)) through its family's door.
+With E1h-2b, E1h is done. E1 itself waits on the audit below.
+
+### E1 audit (2026-11-28): against the E1-0 inventory and `engine.rs` as it stands
+
+No new behaviour; the lead asked for it before E1 is called done. **Result: E1 is not done.** The
+forward table is complete, but the reverse sweep finds choices still made in `engine.rs` (and one
+in the workspace store) that belong to E1; they are listed with sizes for the lead before any fix.
+
+**Forward: every E1-0 decision, the core function that decides it, the Roc ask (family).**
+
+| E1-0 decision | step | core function(s) | Roc ask (family) |
+|---|---|---|---|
+| `DropPreview::action` (b) | E1c | `placement::drop_action`, `drop_override` | `DropAsk` (PLACEMENT) |
+| `relocate_window_with_drop` | E1c | `placement::drop_plan` | `DropAsk` (PLACEMENT) |
+| `switch_workspace_layout_mode` | E1f | `mode_switch::mode_switch` | `ModeAsk`: `SwitchFacts` (MODES) |
+| `toggle_orientation_for_system` (b) | E1f | `mode_switch::orientation_edit` | `OrientationAsk` (MODES) |
+| `toggle_stack_for_workspace` (b) | E1f | `mode_switch::toggled`, `refocus` | `ToggledAsk`, `RefocusAsk` (MODES) |
+| `update_virtual_workspace_settings` | E1f | `mode_switch::resettle` | `ResettleAsk` (MODES) |
+| `preferred_focus_for_workspace` | E1a | `focus::workspace_focus` | `FocusAsk` (FOCUS) |
+| `commit_workspace_focus` (b) | E1a | `focus::focus_record` | `FocusAsk`: `RecordAsk` (FOCUS) |
+| `switch_to_workspace_id` | E1b | `workspaces::switch` | `WorkspaceAsk` (WORKSPACES) |
+| `navigate_to_workspace` | E1b | `workspaces::arrival` | `WorkspaceAsk` (WORKSPACES) |
+| `move_focus_internal` | E1a | `focus::floating_cycle`, `past_the_edge`, `entry_window`, `focus_fallback` | `FocusAsk` (FOCUS) |
+| `next_space_for_direction` | E1a | `focus::space_in_direction` | `FocusAsk` (FOCUS) |
+| `begin_native_reconcile` (b) | E1d | `native_memory::native_move` | `DisplayAsk`: `MoveAsk` (DISPLAYS) |
+| `add_window_to_layout` | E1c | `placement::addition` | `PlaceAsk` (PLACEMENT) |
+| `update_space_display` | E1d | `display_memory::rehomed`, `resync` | `DisplayAsk` (DISPLAYS); **stays**: `LastSpace::Hold`'s saved-Space input (config slice, the lead's decision) |
+| `handle_event_inner` | E1h | `event_routing::{added_space, gate, observed_mark, settle, rule_focus, focused, resized, app_quit}` | event `RouteAsk`s (EVENTS) |
+| `handle_command` | E1g | `routing::{forgets, scroll, toggle_float, fullscreen, focus_floating, cycle, next_in_cycle, select, resize, mode_command, placed, focus_floating_target, spill, boundary}` | `RouteAsk`s (ROUTES) |
+| `calculate_layout_with_groups` (b) | E1e | `floats::floating_frame`, `fullscreen_frame`, `parking::inactive`, `visibility` | `GeometryAsk` (GEOMETRY) |
+| `handle_virtual_workspace_command` | E1g | `routing::{step, named, window_move, moved}` | `RouteAsk`s (ROUTES) |
+| `assign_window_with_app_info` | E1c | `placement::claim`, `assignment`, `rule_float`, `rule_frame` | `PlaceAsk` (PLACEMENT); **stays**: rule evaluation itself (config slice) |
+| `ensure_active_workspace_info` (b) | E1b | **none**: the choice moved into `WorkspaceStore::ensure_space_initialized`, not a core (see below) | none |
+| `move_window_to_space` | E1c | `placement::window_move`, `landing` | `PlaceAsk` (PLACEMENT) |
+| `move_active_workspace_to_space` | E1c | `placement::workspace_move` | `PlaceAsk` (PLACEMENT) |
+| `relocate_window_to_workspace` | E1c | `placement::relocation` | `relocation_as` (PLACEMENT) |
+
+**Reverse: choices still in `engine.rs` (non-test), by owner.** "Missed, E1" items, with sizes in
+lines of the code that chooses (verified against the source):
+
+| where | the choice | size | owner |
+|---|---|---|---|
+| `move_focus_internal` | floating focus that cycles nowhere falls back to the first visible tiled window, raising them all | 16 | missed, E1 (focus) |
+| `move_focus_internal` | the system's directional focus is taken only if it is an active-workspace window (raise list filtered); else the previous selection is re-selected | 10 | missed, E1 (focus) |
+| `move_focus_internal` | a neighbouring Space with no layout gives nothing, skipping the fallback | 7 | missed, E1 (focus) |
+| `remove_window_internal` | a `preserve_floating` bool picks how much a removal takes (floats, membership, persistence) | 10 | missed, E1 (events): a flag for a routed variant |
+| `remove_window_layout_membership` | a known assignment removes from its tree; none scrubs every tree with `RemoveAndRebalance`; last focus cleared in each | 27 | missed, E1 (events/placement) |
+| `handle_event_inner` WindowObserved | relocation is tried only from a known source to another workspace (before `settle`) | 11 | missed, E1 (events) |
+| `handle_event_inner` WindowObserved | the kept selection is restored only if the layout still holds it | 14 | missed, E1 (events) |
+| `handle_event_inner` AppClosed | each workspace's last focus is cleared when it is the quitting app's | 3 | missed, E1 (events) |
+| `handle_command` | the focused window's floating display geometry is cleared before the floating toggle routes, refused or not | 3 | missed, E1 (routing) |
+| `handle_command` Unfloat | target workspace: the window's, else the active one; neither returns early with the window still floating; re-tiled only with a layout; no command Space unfloats without re-tiling | 26 | missed, E1 (routing/placement) |
+| `handle_command` Float | the tree is left only if the window is assigned (the requested-frame maths is config/Geometry) | 5 | missed, E1 (routing) |
+| `handle_command` Fullscreen Enter | the saved frame goes to the window's workspace, else the active one, only with a Space and a frame | 16 | missed, E1 (routing/placement) |
+| `handle_command` RotateMasterStack | forgets the native layout only if the rotation changed something (other commands forget up front) | 3 | missed, E1 (routing) |
+| `handle_command` ScrollStrip | no excess from the system resets the scroll run, outside `boundary` | 4 | missed, E1 (routing) |
+| `handle_virtual_workspace_command` MoveWindowToWorkspace | the selector names "next"/"prev" string-matched into step directions | 25 | missed, E1 (workspaces), or parse at the boundary |
+| `handle_virtual_workspace_command` SetWorkspaceLayout | windows raised and focus kept only if the workspace is shown | 20 | missed, E1 (modes/workspaces) |
+| `switch_workspace_layout_mode` | a temporarily unavailable window rejoins as non-participating (not in the plan); a dead `get_mut` refusal after the core said Switch | 6 | missed, E1 (modes) |
+| `relocate_window_to_workspace` | floating focus cleared unless the move was directional (belongs in `Relocation::Move`'s afterwards) | 3 | missed, E1 (placement) |
+| `activate_workspace`, `navigate_to_workspace` | an activation the store reports unchanged gives an empty response (the choice sits inside `WorkspaceStore`) | 6 | missed, E1 (workspaces) |
+| `WorkspaceStore::ensure_space_initialized` (model) | which workspace a Space first shows: its first, a Global repair, or the default set with `default_workspace` selected | 25 | missed, E1 (workspaces; E1b's table promised it) |
+
+Not E1, by owner: **drag** — `relocate_window_with_drop`'s refusal when no prospective tree builds,
+`drop_scene_windows`, `drop_preview_frame`, `prospective_drop_tree`, `source_move_neighbors`,
+`handle_command`'s `MoveStackTab` search; **Geometry follow-up** — `prepare_scrolling`,
+`project_arrangement`, `focus_changes_geometry`, `sync_scrolling_widths_for_space`,
+`calculate_layout_with_groups`' pass internals (group projection fallback, viewport finish, stored
+and fullscreen frames, seeding, unavailable windows dropped), `logical_window_frames`,
+`calculate_layout_for_workspace`, `prepare_window_placement`, floating position storage routing,
+the source re-layout on transfer; **config** — `set_layout_settings`' change check,
+`layout_specific_animate_settings`, `restore_native_layout`'s participation and re-selection,
+`apply_app_rule_outcome`/`apply_app_rule_resize`, `assign_window_with_app_info`'s context fallback
+and persistence match, the hard-coded resize step (±0.05, `ResizeWindowBy` horizontal),
+`transfer_persistent_window_identity`, rehomed workspaces' `placed_by`; **queries** (reads that look
+like choices) — `query_workspace_layout`, `response_for_raised_windows`' changed flag,
+`active_layout_mode_at`'s default, `suspend_window`'s change flag, `join_workspace`/`projected_space_in`,
+`remap_space`'s no-op, membership accumulation, `workspace_has_fullscreen`, `move_workspace_members`'
+change flag, `is_window_floating`. Also noted: `observed_size` turns an absent maximum into `0.0`
+(a sentinel, against the house rule; constraints slice).
+
+**Invariants in `engine.rs` (non-test): 26** — 18 `expect` (6 compiled only under `roc-core`), 1
+`unwrap`, 6 `unreachable!`, 1 `debug_assert!`.
+
+| kind | where | count | status |
+|---|---|---|---|
+| `expect("words for every id" / "a word per window" / "a word for every Space")` | the `roc-core` doors (`displaying`, `moding`, `placing`, `dropping`, `focus`, `switching`) | 6 | permanent: every rift id has a word (`Word` is total; `FromWord` is its checked inverse) |
+| `expect("a listed workspace has a Space")` | `navigate_to_workspace`, `begin_native_reconcile`, `note_eviction`, `handle_event_inner`, `handle_virtual_workspace_command` (2), `transfer_workspace` | 7 | follow-up: the listing's Space as a type |
+| `expect("a layout selects one of its own windows")` | `laid` | 1 | follow-up: `Laid` as a typed listing |
+| `expect("a movable window is assigned to a workspace")` | `handle_virtual_workspace_command` | 1 | follow-up (new): `can_move_assigned_window` could hand back the assignment |
+| `expect("a snapshot it named")`, `unwrap()` (AppClosed, no message) | `edit_native_snapshots`, `handle_event_inner` | 2 | follow-up (new): the native memory could hand back the snapshots it names; the bare `unwrap` at least gets its reason |
+| `expect("a snapshot's system keeps one")` | `NativeSnapshot::updated` | 1 | permanent: a system restored from a snapshot snapshots again |
+| `expect("a laid-out workspace has a size")` | `restore_native_layout` | 1 | follow-up (new): not obviously guaranteed when the facts were `Current::Unlaid`; check or type it |
+| `unreachable!("routed above")`, three inner `unreachable!()` (resize, master, strip arms) | `handle_command` | 4 | follow-up (new): the arms could match their own variants once, leaving nothing to fall through |
+| `unreachable!` in `apply_focus_response`, `finish_native_reconcile` | | 2 | follow-up (new): each names a core answer its facts rule out; the answer types could rule it out instead |
+| `debug_assert!("a layout holds no floating window")` | `switch_workspace_layout_mode` | 1 | permanent: the invariant the floating toggle's fix established, checked in tests and the fuzzer |
 
 ### Follow-ups (named, not scheduled)
 
@@ -1761,7 +1855,7 @@ With E1h-2b, E1h is done, and with it E1: every decision the E1-0 inventory foun
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1 is done (E1a through E1h); the lead names what follows.
+- Next: the E1 audit's missed items, sized for the lead before any fix (E1 not done).
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line
