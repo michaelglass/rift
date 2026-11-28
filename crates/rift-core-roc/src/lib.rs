@@ -2561,6 +2561,21 @@ pub mod mode_switch {
     }
 }
 
+/// The engine's command routing (`rift_core::routing`).
+pub mod routing {
+    use rift_core::routing::{RouteChoice, RouteQuestion};
+
+    use crate::{abi, boundary};
+
+    /// One of the engine's routing questions (`rift_core::routing::choose_route`): every fact is
+    /// in the question, none of them refcounted, and so is the answer.
+    pub fn engine_route(question: RouteQuestion) -> RouteChoice {
+        let question = boundary::engine_route_question(question);
+        // SAFETY: the question holds nothing refcounted; nor does the choice.
+        boundary::engine_route_choice(unsafe { abi::roc_engine_route(question) })
+    }
+}
+
 /// The layout engine's placement choices (`rift_core::placement`).
 pub mod placement {
     use rift_core::layout::bsp_tree::Direction;

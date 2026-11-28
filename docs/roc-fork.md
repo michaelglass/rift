@@ -1641,6 +1641,29 @@ something; refusals named for what is wrong.
 - Plants 7/7; the first run's survivor (following never focusing the window) was a core test gap,
   now covered.
 
+**E1g-3a (2026-11-28): `handle_command`'s routes decide in Roc.**
+`rift_core::routing::RouteAsk`, one per routing question (`ForgetsAsk`, `ScrollAsk`,
+`ToggleFloatAsk`, `FullscreenAsk`, `FocusFloatingAsk`, `CycleAsk`, `NextInCycleAsk`, `SelectAsk`,
+`ResizeAsk`, `ModeCommandAsk`, `PlacedAsk`, `TargetAsk`, `SpillAsk`, `BoundaryAsk`), the wire form
+`RouteQuestion`/`RouteChoice` behind one Roc entry (`roc_engine_route`,
+`roc/core/EngineRoutes.roc`); the engine's door is `LayoutEngine::routing`, in a new family
+`ROUTES` (reported at exit).
+- **Payloads never cross.** A route may carry a system the engine borrowed (the floating,
+  master-stack or scrolling one), which cannot be cloned, so the ask is consumed once for the Rust
+  answer, and only its word crosses: the word forms are the route types with `()` for every
+  payload (`Cycle<(), ()>`, `Focus<()>`, …), so one set of core functions decides both. The Rust
+  answer stands; Roc's word for it is compared (a different word, or one of another kind through
+  `of`, reported).
+- The cycle's next window is now positional (`next_in_cycle(len, focused, selected, forward)`,
+  the engine reading where the focus and the selection sit), and the focus-floating target reads
+  only whether there is a selection and how many windows were raised (`Target<W>` carries the
+  window back), so no window crosses either way.
+- Differential (`rift-core-roc/tests/suite/routing.rs`): 20 000 random questions of every kind,
+  several answers of each reached; check-fast cuts it to 2000. Tests: every kind through the
+  engine's door, payloads put back.
+- Plants 15/15, among them a floating toggle answered as a resize (caught at the door) and the
+  strip scroll's run misread in the boundary.
+
 ### Follow-ups (named, not scheduled)
 
 - **The listing's Space as a type, not a convention.** Several engine paths
@@ -1660,7 +1683,7 @@ something; refusals named for what is wrong.
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1g-3a, `handle_command`'s routes decided in Roc.
+- Next: E1g-3b, the workspace commands' routes and the move plan decided in Roc.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

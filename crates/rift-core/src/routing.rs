@@ -285,14 +285,24 @@ pub fn focus_floating<W, L>(focus: Focus<W>, place: Place<L>) -> FocusFloating<L
     }
 }
 
-/// The window a focus-floating toggle focuses: the side's selection, else the last of the windows
-/// it raises (which then is not raised again).
-pub fn focus_floating_target<W: Copy>(
-    mut raised: Vec<W>,
-    selection: Option<W>,
-) -> (Vec<W>, Option<W>) {
-    let focus = selection.or_else(|| raised.pop());
-    (raised, focus)
+/// The window a focus-floating toggle focuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target<W> {
+    /// The side's selection.
+    Selection(W),
+    /// The last of the windows it raises, which then is not raised again.
+    LastRaised(W),
+    Nothing,
+}
+
+/// The side's selection if it has one, else the last window `raised` (taken off them), if any:
+/// the windows still to raise, and the target.
+pub fn focus_floating_target<W>(mut raised: Vec<W>, selection: Option<W>) -> (Vec<W>, Target<W>) {
+    let target = match selection {
+        Some(w) => Target::Selection(w),
+        None => raised.pop().map_or(Target::Nothing, Target::LastRaised),
+    };
+    (raised, target)
 }
 
 /// Where a window cycle acts: a floating-mode layout (the engine's handle on the floating system,
@@ -325,26 +335,19 @@ pub fn cycle<W, F, L>(focus: Focus<W>, place: CyclePlace<F, L>) -> Cycle<F, L> {
     }
 }
 
-/// The window a cycle moves to: the one after (or before) the focus among `windows`, wrapping;
-/// with the focus not among them, the selection if it is, else the first.
-pub fn next_in_cycle<W: Copy + PartialEq>(
-    windows: &[W],
-    focused: Option<W>,
-    selected: Option<W>,
+/// Where a cycle moves among `len` windows: the one after (or before) the focus, at `focused`,
+/// wrapping; with the focus not among them, the selection's place (`selected`, if it is among
+/// them), else the first; nowhere among none.
+pub fn next_in_cycle(
+    len: usize,
+    focused: Option<usize>,
+    selected: Option<usize>,
     forward: bool,
-) -> Option<W> {
-    match windows.iter().position(|&w| Some(w) == focused) {
-        Some(at) => {
-            let n = windows.len();
-            Some(
-                windows[if forward {
-                    (at + 1) % n
-                } else {
-                    (at + n - 1) % n
-                }],
-            )
-        }
-        None => selected.filter(|w| windows.contains(w)).or_else(|| windows.first().copied()),
+) -> Option<usize> {
+    match focused {
+        Some(at) if forward => Some((at + 1) % len),
+        Some(at) => Some((at + len - 1) % len),
+        None => selected.or((len > 0).then_some(0)),
     }
 }
 
@@ -487,6 +490,511 @@ pub fn boundary(run: Option<f64>, excess: f64, threshold: f64) -> Boundary {
     } else {
         Boundary::Running(accumulated)
     }
+}
+
+/// The routing questions of the engine's command door, as words (the wire form a Roc core
+/// answers): the same facts with every payload left behind, `()` in each payload's place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RouteQuestion {
+    Forgets(CommandKind),
+    Scroll(CommandKind),
+    ToggleFloat(SpaceMode, Focus<()>),
+    Fullscreen(FullscreenFocus<()>, FullscreenKind, Place<()>),
+    FocusFloating(Focus<()>, Place<()>),
+    Cycle(Focus<()>, CyclePlace<(), ()>),
+    Select(SelectCommand, Focus<()>, Place<()>),
+    Resize(Focus<()>, Place<()>),
+    ModeCommand(ModePlace<()>),
+    Placed(Place<()>),
+    NextInCycle {
+        len: usize,
+        focused: Option<usize>,
+        selected: Option<usize>,
+        forward: bool,
+    },
+    Target {
+        raised: usize,
+        selection: bool,
+    },
+    Spill {
+        moved: bool,
+        next: Option<Mode>,
+        toward: Toward,
+    },
+    Boundary {
+        run: Option<f64>,
+        excess: f64,
+        threshold: f64,
+    },
+}
+
+/// A routing answer, as words.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RouteChoice {
+    Forgets(Forget),
+    Scroll(Scroll),
+    ToggleFloat(ToggleFloat<()>),
+    Fullscreen(Fullscreen<(), ()>),
+    FocusFloating(FocusFloating<()>),
+    Cycle(Cycle<(), ()>),
+    Select(Select<()>),
+    Resize(Resize<()>),
+    ModeCommand(ModeCommand<()>),
+    Placed(Placed<()>),
+    NextInCycle(Option<usize>),
+    Target(Target<()>),
+    Spill(Spill),
+    Boundary(Boundary),
+}
+
+/// The answer to `question`, from the functions above (on words: `()` for every payload).
+pub fn choose_route(question: RouteQuestion) -> RouteChoice {
+    use RouteQuestion as Q;
+    match question {
+        Q::Forgets(kind) => RouteChoice::Forgets(forgets(kind)),
+        Q::Scroll(kind) => RouteChoice::Scroll(scroll(kind)),
+        Q::ToggleFloat(mode, focus) => RouteChoice::ToggleFloat(toggle_float(mode, focus)),
+        Q::Fullscreen(focus, asked, place) => {
+            RouteChoice::Fullscreen(fullscreen(focus, asked, place))
+        }
+        Q::FocusFloating(focus, place) => RouteChoice::FocusFloating(focus_floating(focus, place)),
+        Q::Cycle(focus, place) => RouteChoice::Cycle(cycle(focus, place)),
+        Q::Select(command, focus, place) => RouteChoice::Select(select(command, focus, place)),
+        Q::Resize(focus, place) => RouteChoice::Resize(resize(focus, place)),
+        Q::ModeCommand(place) => RouteChoice::ModeCommand(mode_command(place)),
+        Q::Placed(place) => RouteChoice::Placed(placed(place)),
+        Q::NextInCycle {
+            len,
+            focused,
+            selected,
+            forward,
+        } => RouteChoice::NextInCycle(next_in_cycle(len, focused, selected, forward)),
+        Q::Target { raised, selection } => {
+            RouteChoice::Target(focus_floating_target(vec![(); raised], selection.then_some(())).1)
+        }
+        Q::Spill { moved, next, toward } => RouteChoice::Spill(spill(moved, next, toward)),
+        Q::Boundary { run, excess, threshold } => {
+            RouteChoice::Boundary(boundary(run, excess, threshold))
+        }
+    }
+}
+
+impl<W> Focus<W> {
+    /// The focus as a word: what it is, not which window.
+    pub fn word(&self) -> Focus<()> {
+        match self {
+            Focus::Unfocused => Focus::Unfocused,
+            Focus::Floating(_) => Focus::Floating(()),
+            Focus::Tiled(_) => Focus::Tiled(()),
+        }
+    }
+}
+
+impl<L> Place<L> {
+    pub fn word(&self) -> Place<()> {
+        match self {
+            Place::NoCommandSpace => Place::NoCommandSpace,
+            Place::SpaceShowsNoWorkspace => Place::SpaceShowsNoWorkspace,
+            Place::WorkspaceHasNoLayout => Place::WorkspaceHasNoLayout,
+            Place::Layout(_) => Place::Layout(()),
+        }
+    }
+}
+
+impl<F, L> CyclePlace<F, L> {
+    pub fn word(&self) -> CyclePlace<(), ()> {
+        match self {
+            CyclePlace::Placeless(why) => CyclePlace::Placeless(*why),
+            CyclePlace::FloatingLayout(_) => CyclePlace::FloatingLayout(()),
+            CyclePlace::Layout(_) => CyclePlace::Layout(()),
+        }
+    }
+}
+
+impl<L> ModePlace<L> {
+    pub fn word(&self) -> ModePlace<()> {
+        match self {
+            ModePlace::Placeless(why) => ModePlace::Placeless(*why),
+            ModePlace::OfMode(_) => ModePlace::OfMode(()),
+            ModePlace::AnotherMode => ModePlace::AnotherMode,
+        }
+    }
+}
+
+impl<W> FullscreenFocus<W> {
+    pub fn word(&self) -> FullscreenFocus<()> {
+        match self {
+            FullscreenFocus::Floating(_, now) => FullscreenFocus::Floating((), *now),
+            FullscreenFocus::NotFloating => FullscreenFocus::NotFloating,
+        }
+    }
+}
+
+/// One routing question with its own answer type: its facts with their payloads, its word form,
+/// and [`RouteChoice`]; `of` takes only a choice of its own kind (any other: a twin's bug).
+pub trait RouteAsk {
+    type Answer;
+    type Word: Copy + PartialEq + std::fmt::Debug;
+
+    fn question(&self) -> RouteQuestion;
+
+    /// The Rust core's answer, its payloads put back.
+    fn answer(self) -> Self::Answer;
+
+    fn word(answer: &Self::Answer) -> Self::Word;
+
+    fn choice(word: Self::Word) -> RouteChoice;
+
+    fn of(choice: RouteChoice) -> Option<Self::Word>;
+}
+
+macro_rules! route_word {
+    ($kind:ident, $word:ty) => {
+        fn choice(word: $word) -> RouteChoice { RouteChoice::$kind(word) }
+
+        fn of(choice: RouteChoice) -> Option<$word> {
+            match choice {
+                RouteChoice::$kind(word) => Some(word),
+                _ => None,
+            }
+        }
+    };
+}
+
+/// Whether a command forgets the remembered native layout.
+pub struct ForgetsAsk(pub CommandKind);
+
+impl RouteAsk for ForgetsAsk {
+    type Answer = Forget;
+    type Word = Forget;
+
+    route_word!(Forgets, Forget);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::Forgets(self.0) }
+
+    fn answer(self) -> Forget { forgets(self.0) }
+
+    fn word(answer: &Forget) -> Forget { *answer }
+}
+
+/// Whether a command ends a run of strip scrolls.
+pub struct ScrollAsk(pub CommandKind);
+
+impl RouteAsk for ScrollAsk {
+    type Answer = Scroll;
+    type Word = Scroll;
+
+    route_word!(Scroll, Scroll);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::Scroll(self.0) }
+
+    fn answer(self) -> Scroll { scroll(self.0) }
+
+    fn word(answer: &Scroll) -> Scroll { *answer }
+}
+
+pub struct ToggleFloatAsk<W> {
+    pub mode: SpaceMode,
+    pub focus: Focus<W>,
+}
+
+impl<W> RouteAsk for ToggleFloatAsk<W> {
+    type Answer = ToggleFloat<W>;
+    type Word = ToggleFloat<()>;
+
+    route_word!(ToggleFloat, ToggleFloat<()>);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::ToggleFloat(self.mode, self.focus.word()) }
+
+    fn answer(self) -> ToggleFloat<W> { toggle_float(self.mode, self.focus) }
+
+    fn word(answer: &ToggleFloat<W>) -> ToggleFloat<()> {
+        match answer {
+            ToggleFloat::Float(_) => ToggleFloat::Float(()),
+            ToggleFloat::Unfloat(_) => ToggleFloat::Unfloat(()),
+            ToggleFloat::Refused(why) => ToggleFloat::Refused(*why),
+        }
+    }
+}
+
+pub struct FullscreenAsk<W, L> {
+    pub focus: FullscreenFocus<W>,
+    pub asked: FullscreenKind,
+    pub place: Place<L>,
+}
+
+impl<W, L> RouteAsk for FullscreenAsk<W, L> {
+    type Answer = Fullscreen<W, L>;
+    type Word = Fullscreen<(), ()>;
+
+    route_word!(Fullscreen, Fullscreen<(), ()>);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::Fullscreen(self.focus.word(), self.asked, self.place.word())
+    }
+
+    fn answer(self) -> Fullscreen<W, L> { fullscreen(self.focus, self.asked, self.place) }
+
+    fn word(answer: &Fullscreen<W, L>) -> Fullscreen<(), ()> {
+        match answer {
+            Fullscreen::Floating(_, how) => Fullscreen::Floating((), *how),
+            Fullscreen::Tiled(_) => Fullscreen::Tiled(()),
+            Fullscreen::Refused(why) => Fullscreen::Refused(*why),
+        }
+    }
+}
+
+pub struct FocusFloatingAsk<W, L> {
+    pub focus: Focus<W>,
+    pub place: Place<L>,
+}
+
+impl<W, L> RouteAsk for FocusFloatingAsk<W, L> {
+    type Answer = FocusFloating<L>;
+    type Word = FocusFloating<()>;
+
+    route_word!(FocusFloating, FocusFloating<()>);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::FocusFloating(self.focus.word(), self.place.word())
+    }
+
+    fn answer(self) -> FocusFloating<L> { focus_floating(self.focus, self.place) }
+
+    fn word(answer: &FocusFloating<L>) -> FocusFloating<()> {
+        match answer {
+            FocusFloating::ToTiled(_) => FocusFloating::ToTiled(()),
+            FocusFloating::ToFloating(_) => FocusFloating::ToFloating(()),
+            FocusFloating::Refused(why) => FocusFloating::Refused(*why),
+        }
+    }
+}
+
+pub struct CycleAsk<W, F, L> {
+    pub focus: Focus<W>,
+    pub place: CyclePlace<F, L>,
+}
+
+impl<W, F, L> RouteAsk for CycleAsk<W, F, L> {
+    type Answer = Cycle<F, L>;
+    type Word = Cycle<(), ()>;
+
+    route_word!(Cycle, Cycle<(), ()>);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::Cycle(self.focus.word(), self.place.word())
+    }
+
+    fn answer(self) -> Cycle<F, L> { cycle(self.focus, self.place) }
+
+    fn word(answer: &Cycle<F, L>) -> Cycle<(), ()> {
+        match answer {
+            Cycle::FloatingLayout(_) => Cycle::FloatingLayout(()),
+            Cycle::FloatingWindows(_) => Cycle::FloatingWindows(()),
+            Cycle::Visible(_) => Cycle::Visible(()),
+            Cycle::Refused(why) => Cycle::Refused(*why),
+        }
+    }
+}
+
+pub struct SelectAsk<W, L> {
+    pub command: SelectCommand,
+    pub focus: Focus<W>,
+    pub place: Place<L>,
+}
+
+impl<W, L> RouteAsk for SelectAsk<W, L> {
+    type Answer = Select<L>;
+    type Word = Select<()>;
+
+    route_word!(Select, Select<()>);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::Select(self.command, self.focus.word(), self.place.word())
+    }
+
+    fn answer(self) -> Select<L> { select(self.command, self.focus, self.place) }
+
+    fn word(answer: &Select<L>) -> Select<()> {
+        match answer {
+            Select::Ascend(_) => Select::Ascend(()),
+            Select::Descend(_) => Select::Descend(()),
+            Select::Refused(why) => Select::Refused(*why),
+        }
+    }
+}
+
+pub struct ResizeAsk<W, L> {
+    pub focus: Focus<W>,
+    pub place: Place<L>,
+}
+
+impl<W, L> RouteAsk for ResizeAsk<W, L> {
+    type Answer = Resize<L>;
+    type Word = Resize<()>;
+
+    route_word!(Resize, Resize<()>);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::Resize(self.focus.word(), self.place.word())
+    }
+
+    fn answer(self) -> Resize<L> { resize(self.focus, self.place) }
+
+    fn word(answer: &Resize<L>) -> Resize<()> {
+        match answer {
+            Resize::Resize(_) => Resize::Resize(()),
+            Resize::Refused(why) => Resize::Refused(*why),
+        }
+    }
+}
+
+pub struct ModeCommandAsk<L>(pub ModePlace<L>);
+
+impl<L> RouteAsk for ModeCommandAsk<L> {
+    type Answer = ModeCommand<L>;
+    type Word = ModeCommand<()>;
+
+    route_word!(ModeCommand, ModeCommand<()>);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::ModeCommand(self.0.word()) }
+
+    fn answer(self) -> ModeCommand<L> { mode_command(self.0) }
+
+    fn word(answer: &ModeCommand<L>) -> ModeCommand<()> {
+        match answer {
+            ModeCommand::Act(_) => ModeCommand::Act(()),
+            ModeCommand::Refused(why) => ModeCommand::Refused(*why),
+        }
+    }
+}
+
+pub struct PlacedAsk<L>(pub Place<L>);
+
+impl<L> RouteAsk for PlacedAsk<L> {
+    type Answer = Placed<L>;
+    type Word = Placed<()>;
+
+    route_word!(Placed, Placed<()>);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::Placed(self.0.word()) }
+
+    fn answer(self) -> Placed<L> { placed(self.0) }
+
+    fn word(answer: &Placed<L>) -> Placed<()> {
+        match answer {
+            Placed::Act(_) => Placed::Act(()),
+            Placed::Refused(why) => Placed::Refused(*why),
+        }
+    }
+}
+
+pub struct NextInCycleAsk {
+    pub len: usize,
+    pub focused: Option<usize>,
+    pub selected: Option<usize>,
+    pub forward: bool,
+}
+
+impl RouteAsk for NextInCycleAsk {
+    type Answer = Option<usize>;
+    type Word = Option<usize>;
+
+    route_word!(NextInCycle, Option<usize>);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::NextInCycle {
+            len: self.len,
+            focused: self.focused,
+            selected: self.selected,
+            forward: self.forward,
+        }
+    }
+
+    fn answer(self) -> Option<usize> {
+        next_in_cycle(self.len, self.focused, self.selected, self.forward)
+    }
+
+    fn word(answer: &Option<usize>) -> Option<usize> { *answer }
+}
+
+pub struct TargetAsk<W> {
+    pub raised: Vec<W>,
+    pub selection: Option<W>,
+}
+
+impl<W> RouteAsk for TargetAsk<W> {
+    type Answer = (Vec<W>, Target<W>);
+    type Word = Target<()>;
+
+    route_word!(Target, Target<()>);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::Target {
+            raised: self.raised.len(),
+            selection: self.selection.is_some(),
+        }
+    }
+
+    fn answer(self) -> (Vec<W>, Target<W>) { focus_floating_target(self.raised, self.selection) }
+
+    fn word(answer: &(Vec<W>, Target<W>)) -> Target<()> {
+        match answer.1 {
+            Target::Selection(_) => Target::Selection(()),
+            Target::LastRaised(_) => Target::LastRaised(()),
+            Target::Nothing => Target::Nothing,
+        }
+    }
+}
+
+pub struct SpillAsk {
+    pub moved: bool,
+    pub next: Option<Mode>,
+    pub toward: Toward,
+}
+
+impl RouteAsk for SpillAsk {
+    type Answer = Spill;
+    type Word = Spill;
+
+    route_word!(Spill, Spill);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::Spill {
+            moved: self.moved,
+            next: self.next,
+            toward: self.toward,
+        }
+    }
+
+    fn answer(self) -> Spill { spill(self.moved, self.next, self.toward) }
+
+    fn word(answer: &Spill) -> Spill { *answer }
+}
+
+pub struct BoundaryAsk {
+    pub run: Option<f64>,
+    pub excess: f64,
+    pub threshold: f64,
+}
+
+impl RouteAsk for BoundaryAsk {
+    type Answer = Boundary;
+    type Word = Boundary;
+
+    route_word!(Boundary, Boundary);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::Boundary {
+            run: self.run,
+            excess: self.excess,
+            threshold: self.threshold,
+        }
+    }
+
+    fn answer(self) -> Boundary { boundary(self.run, self.excess, self.threshold) }
+
+    fn word(answer: &Boundary) -> Boundary { *answer }
 }
 
 /// A workspace step's facts (the next or previous workspace): the workspace the command's Space
@@ -774,10 +1282,16 @@ mod tests {
         );
         assert_eq!(
             focus_floating_target(vec![1u32, 2], Some(9)),
-            (vec![1, 2], Some(9))
+            (vec![1, 2], Target::Selection(9))
         );
-        assert_eq!(focus_floating_target(vec![1u32, 2], None), (vec![1], Some(2)));
-        assert_eq!(focus_floating_target(Vec::<u32>::new(), None), (vec![], None));
+        assert_eq!(
+            focus_floating_target(vec![1u32, 2], None),
+            (vec![1], Target::LastRaised(2))
+        );
+        assert_eq!(
+            focus_floating_target(Vec::<u32>::new(), None),
+            (vec![], Target::Nothing)
+        );
     }
 
     #[test]
@@ -796,12 +1310,11 @@ mod tests {
             ),
             Cycle::Refused(Placeless::NoCommandSpace)
         );
-        let w = [4u32, 5, 6];
-        assert_eq!(next_in_cycle(&w, Some(6), None, true), Some(4));
-        assert_eq!(next_in_cycle(&w, Some(4), None, false), Some(6));
-        assert_eq!(next_in_cycle(&w, Some(9), Some(5), true), Some(5));
-        assert_eq!(next_in_cycle(&w, None, Some(9), true), Some(4));
-        assert_eq!(next_in_cycle(&[] as &[u32], None, Some(9), true), None);
+        assert_eq!(next_in_cycle(3, Some(2), None, true), Some(0));
+        assert_eq!(next_in_cycle(3, Some(0), None, false), Some(2));
+        assert_eq!(next_in_cycle(3, None, Some(1), true), Some(1));
+        assert_eq!(next_in_cycle(3, None, None, true), Some(0));
+        assert_eq!(next_in_cycle(0, None, None, true), None);
     }
 
     #[test]

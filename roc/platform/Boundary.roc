@@ -1113,6 +1113,93 @@ Boundary := [].{
 	## A mode or restructuring answer.
 	ModeChoice := [Switch(ModeSwitchWire), Resettle(ResettleWire), Orientation(OrientationEditWire), Toggled(ToggledWire), Refocus(SelectionWire)]
 
+	# The engine's command routing (`rift_core::routing::choose_route`): every payload (a window,
+	# the layout found, a system) left behind.
+
+	CommandKindWire := [NextWindow, PrevWindow, MoveFocus, Ascend, Descend, MoveNode, JoinWindow, ConsumeOrExpelWindow, ToggleStack, ToggleOrientation, Balance, UnjoinWindows, ToggleFocusFloating, ToggleWindowFloating, ToggleWindowFloatingWithOptions, ToggleFullscreen, ToggleFullscreenWithinGaps, ResizeWindowGrow, ResizeWindowShrink, ResizeWindowBy, ScrollStrip, SnapStrip, SwitchPresetColumnWidth, CenterSelection, NextWorkspace, PrevWorkspace, SwitchToWorkspace, MoveWindowToWorkspace, SetWorkspaceLayout, CreateWorkspace, SwitchToLastWorkspace, SwapWindows, MoveStackTab, AdjustMasterRatio, AdjustMasterCount, PromoteToMaster, SwapMasterStack, RotateMasterStackNext, RotateMasterStackPrev]
+
+	FocusWire := [Unfocused, Floating, Tiled]
+
+	PlaceWire := [NoCommandSpace, SpaceShowsNoWorkspace, WorkspaceHasNoLayout, Layout]
+
+	PlacelessWire := [NoCommandSpace, SpaceShowsNoWorkspace, WorkspaceHasNoLayout]
+
+	CyclePlaceWire := [Placeless(PlacelessWire), FloatingLayout, Layout]
+
+	ModePlaceWire := [Placeless(PlacelessWire), OfMode, AnotherMode]
+
+	SpaceModeWire := [Floating, Tiling]
+
+	FullscreenFocusWire := [Floating(MaybeFloatFullscreen), NotFloating]
+
+	SelectCommandWire := [Ascend, Descend]
+
+	SpillTowardWire := [Start, End]
+
+	MaybeIndex := [NoIndex, Index(U64)]
+
+	MaybeRun := [NoRun, Run(F64)]
+
+	ToggleFloatQuestion := { mode : SpaceModeWire, focus : FocusWire }
+
+	FullscreenRouteQuestion := { focus : FullscreenFocusWire, asked : FloatFullscreen, place : PlaceWire }
+
+	FocusPlaceQuestion := { focus : FocusWire, place : PlaceWire }
+
+	CycleRouteQuestion := { focus : FocusWire, place : CyclePlaceWire }
+
+	SelectQuestion := { command : SelectCommandWire, focus : FocusWire, place : PlaceWire }
+
+	NextInCycleQuestion := { len : U64, focused : MaybeIndex, selected : MaybeIndex, forward : Bool }
+
+	FocusTargetQuestion := { raised : U64, selection : Bool }
+
+	SpillQuestion := { moved : Bool, next : MaybeMode, toward : SpillTowardWire }
+
+	BoundaryQuestion := { run : MaybeRun, excess : F64, threshold : F64 }
+
+	## One of the engine's routing questions.
+	RouteQuestion := [Forgets(CommandKindWire), Scroll(CommandKindWire), ToggleFloat(ToggleFloatQuestion), Fullscreen(FullscreenRouteQuestion), FocusFloating(FocusPlaceQuestion), Cycle(CycleRouteQuestion), Select(SelectQuestion), Resize(FocusPlaceQuestion), ModeCommand(ModePlaceWire), Placed(PlaceWire), NextInCycle(NextInCycleQuestion), Target(FocusTargetQuestion), Spill(SpillQuestion), Boundary(BoundaryQuestion)]
+
+	ForgetWire := [Workspace, Keep]
+
+	ScrollWire := [Carry, Reset]
+
+	ToggleFloatRefusalWire := [WorkspaceIsFloatingMode, Unfocused]
+
+	ToggleFloatWire := [Float, Unfloat, Refused(ToggleFloatRefusalWire)]
+
+	FloatingFullscreenWire := [Enter, Leave, Switch]
+
+	FullscreenWire := [Floating(FloatingFullscreenWire), Tiled, Refused(PlacelessWire)]
+
+	FocusFloatingWire := [ToTiled, ToFloating, Refused(PlacelessWire)]
+
+	CycleWire := [FloatingLayout, FloatingWindows, Visible, Refused(PlacelessWire)]
+
+	TiledRefusalWire := [Placeless(PlacelessWire), FocusIsFloating]
+
+	SelectWire := [Ascend, Descend, Refused(TiledRefusalWire)]
+
+	ResizeWire := [Resize, Refused(TiledRefusalWire)]
+
+	ModeRefusalWire := [Placeless(PlacelessWire), LayoutIsAnotherMode]
+
+	ModeCommandWire := [Act, Refused(ModeRefusalWire)]
+
+	PlacedWire := [Act, Refused(PlacelessWire)]
+
+	TargetWire := [Selection, LastRaised, Nothing]
+
+	OrderWire := [AsIs, Reversed]
+
+	SpillWire := [Stay, Spill(OrderWire)]
+
+	BoundaryWire := [Hit, Running(F64)]
+
+	## A routing answer.
+	RouteChoice := [Forgets(ForgetWire), Scroll(ScrollWire), ToggleFloat(ToggleFloatWire), Fullscreen(FullscreenWire), FocusFloating(FocusFloatingWire), Cycle(CycleWire), Select(SelectWire), Resize(ResizeWire), ModeCommand(ModeCommandWire), Placed(PlacedWire), NextInCycle(MaybeIndex), Target(TargetWire), Spill(SpillWire), Boundary(BoundaryWire)]
+
 	# The layout engine's remaining placement choices (`rift_core::placement::choose_place`):
 	# windows and workspaces are one word each; the layout and a rule's placement and resize are
 	# tokens.

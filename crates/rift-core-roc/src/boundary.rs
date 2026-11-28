@@ -4601,6 +4601,507 @@ pub(crate) fn engine_mode_choice(
 }
 
 // ---------------------------------------------------------------------------------------------
+// The engine's command routing.
+
+fn command_kind_wire(kind: rift_core::routing::CommandKind) -> abi::BoundaryCommandKindWire {
+    use abi::BoundaryCommandKindWire as W;
+    use rift_core::routing::CommandKind as K;
+    match kind {
+        K::NextWindow => W::NextWindow,
+        K::PrevWindow => W::PrevWindow,
+        K::MoveFocus => W::MoveFocus,
+        K::Ascend => W::Ascend,
+        K::Descend => W::Descend,
+        K::MoveNode => W::MoveNode,
+        K::JoinWindow => W::JoinWindow,
+        K::ConsumeOrExpelWindow => W::ConsumeOrExpelWindow,
+        K::ToggleStack => W::ToggleStack,
+        K::ToggleOrientation => W::ToggleOrientation,
+        K::Balance => W::Balance,
+        K::UnjoinWindows => W::UnjoinWindows,
+        K::ToggleFocusFloating => W::ToggleFocusFloating,
+        K::ToggleWindowFloating => W::ToggleWindowFloating,
+        K::ToggleWindowFloatingWithOptions => W::ToggleWindowFloatingWithOptions,
+        K::ToggleFullscreen => W::ToggleFullscreen,
+        K::ToggleFullscreenWithinGaps => W::ToggleFullscreenWithinGaps,
+        K::ResizeWindowGrow => W::ResizeWindowGrow,
+        K::ResizeWindowShrink => W::ResizeWindowShrink,
+        K::ResizeWindowBy => W::ResizeWindowBy,
+        K::ScrollStrip => W::ScrollStrip,
+        K::SnapStrip => W::SnapStrip,
+        K::SwitchPresetColumnWidth => W::SwitchPresetColumnWidth,
+        K::CenterSelection => W::CenterSelection,
+        K::NextWorkspace => W::NextWorkspace,
+        K::PrevWorkspace => W::PrevWorkspace,
+        K::SwitchToWorkspace => W::SwitchToWorkspace,
+        K::MoveWindowToWorkspace => W::MoveWindowToWorkspace,
+        K::SetWorkspaceLayout => W::SetWorkspaceLayout,
+        K::CreateWorkspace => W::CreateWorkspace,
+        K::SwitchToLastWorkspace => W::SwitchToLastWorkspace,
+        K::SwapWindows => W::SwapWindows,
+        K::MoveStackTab => W::MoveStackTab,
+        K::AdjustMasterRatio => W::AdjustMasterRatio,
+        K::AdjustMasterCount => W::AdjustMasterCount,
+        K::PromoteToMaster => W::PromoteToMaster,
+        K::SwapMasterStack => W::SwapMasterStack,
+        K::RotateMasterStackNext => W::RotateMasterStackNext,
+        K::RotateMasterStackPrev => W::RotateMasterStackPrev,
+    }
+}
+
+fn focus_wire(focus: rift_core::routing::Focus<()>) -> abi::BoundaryFocusWire {
+    use rift_core::routing::Focus;
+    match focus {
+        Focus::Unfocused => abi::BoundaryFocusWire::Unfocused,
+        Focus::Floating(()) => abi::BoundaryFocusWire::Floating,
+        Focus::Tiled(()) => abi::BoundaryFocusWire::Tiled,
+    }
+}
+
+fn place_wire(place: rift_core::routing::Place<()>) -> abi::BoundaryPlaceWire {
+    use rift_core::routing::Place;
+    match place {
+        Place::NoCommandSpace => abi::BoundaryPlaceWire::NoCommandSpace,
+        Place::SpaceShowsNoWorkspace => abi::BoundaryPlaceWire::SpaceShowsNoWorkspace,
+        Place::WorkspaceHasNoLayout => abi::BoundaryPlaceWire::WorkspaceHasNoLayout,
+        Place::Layout(()) => abi::BoundaryPlaceWire::Layout,
+    }
+}
+
+fn placeless_wire(why: rift_core::routing::Placeless) -> abi::BoundaryPlacelessWire {
+    use rift_core::routing::Placeless;
+    match why {
+        Placeless::NoCommandSpace => abi::BoundaryPlacelessWire::NoCommandSpace,
+        Placeless::SpaceShowsNoWorkspace => abi::BoundaryPlacelessWire::SpaceShowsNoWorkspace,
+        Placeless::WorkspaceHasNoLayout => abi::BoundaryPlacelessWire::WorkspaceHasNoLayout,
+    }
+}
+
+fn from_placeless_wire(why: abi::BoundaryPlacelessWire) -> rift_core::routing::Placeless {
+    use rift_core::routing::Placeless;
+    match why {
+        abi::BoundaryPlacelessWire::NoCommandSpace => Placeless::NoCommandSpace,
+        abi::BoundaryPlacelessWire::SpaceShowsNoWorkspace => Placeless::SpaceShowsNoWorkspace,
+        abi::BoundaryPlacelessWire::WorkspaceHasNoLayout => Placeless::WorkspaceHasNoLayout,
+    }
+}
+
+fn maybe_index(index: Option<usize>) -> abi::BoundaryMaybeIndex {
+    use abi::BoundaryMaybeIndexTag as Tag;
+    match index {
+        Some(at) => union!(
+            BoundaryMaybeIndex,
+            BoundaryMaybeIndexPayload.index(at as u64),
+            Tag::Index
+        ),
+        None => union!(
+            BoundaryMaybeIndex,
+            BoundaryMaybeIndexPayload.no_index,
+            Tag::NoIndex
+        ),
+    }
+}
+
+pub(crate) fn engine_route_question(
+    question: rift_core::routing::RouteQuestion,
+) -> abi::BoundaryRouteQuestion {
+    use abi::BoundaryRouteQuestionTag as Tag;
+    use rift_core::routing::{
+        CyclePlace, FullscreenFocus, ModePlace, RouteQuestion as Q, SelectCommand, SpaceMode,
+        Toward,
+    };
+    match question {
+        Q::Forgets(kind) => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.forgets(command_kind_wire(kind)),
+            Tag::Forgets
+        ),
+        Q::Scroll(kind) => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.scroll(command_kind_wire(kind)),
+            Tag::Scroll
+        ),
+        Q::ToggleFloat(mode, focus) => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.toggle_float(abi::BoundaryToggleFloatQuestion {
+                mode: match mode {
+                    SpaceMode::Floating => abi::BoundarySpaceModeWire::Floating,
+                    SpaceMode::Tiling => abi::BoundarySpaceModeWire::Tiling,
+                },
+                focus: focus_wire(focus),
+            }),
+            Tag::ToggleFloat
+        ),
+        Q::Fullscreen(focus, asked, place) => {
+            let focus = match focus {
+                FullscreenFocus::Floating((), now) => {
+                    use abi::BoundaryMaybeFloatFullscreenTag as K;
+                    let now = match now {
+                        Some(kind) => union!(
+                            BoundaryMaybeFloatFullscreen,
+                            BoundaryMaybeFloatFullscreenPayload.fullscreen(float_fullscreen(kind)),
+                            K::Fullscreen
+                        ),
+                        None => union!(
+                            BoundaryMaybeFloatFullscreen,
+                            BoundaryMaybeFloatFullscreenPayload.not_fullscreen,
+                            K::NotFullscreen
+                        ),
+                    };
+                    union!(
+                        BoundaryFullscreenFocusWire,
+                        BoundaryFullscreenFocusWirePayload.floating(now),
+                        abi::BoundaryFullscreenFocusWireTag::Floating
+                    )
+                }
+                FullscreenFocus::NotFloating => union!(
+                    BoundaryFullscreenFocusWire,
+                    BoundaryFullscreenFocusWirePayload.not_floating,
+                    abi::BoundaryFullscreenFocusWireTag::NotFloating
+                ),
+            };
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.fullscreen(abi::BoundaryFullscreenRouteQuestion {
+                    focus,
+                    asked: float_fullscreen(asked),
+                    place: place_wire(place),
+                }),
+                Tag::Fullscreen
+            )
+        }
+        Q::FocusFloating(focus, place) => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.focus_floating(abi::BoundaryFocusPlaceQuestion {
+                focus: focus_wire(focus),
+                place: place_wire(place),
+            }),
+            Tag::FocusFloating
+        ),
+        Q::Cycle(focus, place) => {
+            use abi::BoundaryCyclePlaceWireTag as K;
+            let place = match place {
+                CyclePlace::Placeless(why) => union!(
+                    BoundaryCyclePlaceWire,
+                    BoundaryCyclePlaceWirePayload.placeless(placeless_wire(why)),
+                    K::Placeless
+                ),
+                CyclePlace::FloatingLayout(()) => union!(
+                    BoundaryCyclePlaceWire,
+                    BoundaryCyclePlaceWirePayload.floating_layout,
+                    K::FloatingLayout
+                ),
+                CyclePlace::Layout(()) => {
+                    union!(
+                        BoundaryCyclePlaceWire,
+                        BoundaryCyclePlaceWirePayload.layout,
+                        K::Layout
+                    )
+                }
+            };
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.cycle(abi::BoundaryCycleRouteQuestion {
+                    focus: focus_wire(focus),
+                    place,
+                }),
+                Tag::Cycle
+            )
+        }
+        Q::Select(command, focus, place) => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.select(abi::BoundarySelectQuestion {
+                command: match command {
+                    SelectCommand::Ascend => abi::BoundarySelectCommandWire::Ascend,
+                    SelectCommand::Descend => abi::BoundarySelectCommandWire::Descend,
+                },
+                focus: focus_wire(focus),
+                place: place_wire(place),
+            }),
+            Tag::Select
+        ),
+        Q::Resize(focus, place) => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.resize(abi::BoundaryFocusPlaceQuestion {
+                focus: focus_wire(focus),
+                place: place_wire(place),
+            }),
+            Tag::Resize
+        ),
+        Q::ModeCommand(place) => {
+            use abi::BoundaryModePlaceWireTag as K;
+            let place = match place {
+                ModePlace::Placeless(why) => union!(
+                    BoundaryModePlaceWire,
+                    BoundaryModePlaceWirePayload.placeless(placeless_wire(why)),
+                    K::Placeless
+                ),
+                ModePlace::OfMode(()) => {
+                    union!(
+                        BoundaryModePlaceWire,
+                        BoundaryModePlaceWirePayload.of_mode,
+                        K::OfMode
+                    )
+                }
+                ModePlace::AnotherMode => union!(
+                    BoundaryModePlaceWire,
+                    BoundaryModePlaceWirePayload.another_mode,
+                    K::AnotherMode
+                ),
+            };
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.mode_command(place),
+                Tag::ModeCommand
+            )
+        }
+        Q::Placed(place) => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.placed(place_wire(place)),
+            Tag::Placed
+        ),
+        Q::NextInCycle {
+            len,
+            focused,
+            selected,
+            forward,
+        } => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.next_in_cycle(abi::BoundaryNextInCycleQuestion {
+                len: len as u64,
+                focused: maybe_index(focused),
+                selected: maybe_index(selected),
+                forward,
+            }),
+            Tag::NextInCycle
+        ),
+        Q::Target { raised, selection } => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.target(abi::BoundaryFocusTargetQuestion {
+                raised: raised as u64,
+                selection,
+            }),
+            Tag::Target
+        ),
+        Q::Spill { moved, next, toward } => {
+            let next = match next {
+                Some(mode) => union!(
+                    BoundaryMaybeMode,
+                    BoundaryMaybeModePayload.some_mode(mode_wire(mode)),
+                    abi::BoundaryMaybeModeTag::SomeMode
+                ),
+                None => union!(
+                    BoundaryMaybeMode,
+                    BoundaryMaybeModePayload.no_mode,
+                    abi::BoundaryMaybeModeTag::NoMode
+                ),
+            };
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.spill(abi::BoundarySpillQuestion {
+                    moved,
+                    next,
+                    toward: match toward {
+                        Toward::Start => abi::BoundarySpillTowardWire::Start,
+                        Toward::End => abi::BoundarySpillTowardWire::End,
+                    },
+                }),
+                Tag::Spill
+            )
+        }
+        Q::Boundary { run, excess, threshold } => {
+            use abi::BoundaryMaybeRunTag as K;
+            let run = match run {
+                Some(so_far) => {
+                    union!(BoundaryMaybeRun, BoundaryMaybeRunPayload.run(so_far), K::Run)
+                }
+                None => union!(BoundaryMaybeRun, BoundaryMaybeRunPayload.no_run, K::NoRun),
+            };
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.boundary(abi::BoundaryBoundaryQuestion {
+                    run,
+                    excess,
+                    threshold,
+                }),
+                Tag::Boundary
+            )
+        }
+    }
+}
+
+fn from_tiled_refusal(why: abi::BoundaryTiledRefusalWire) -> rift_core::routing::TiledRefusal {
+    use rift_core::routing::TiledRefusal;
+    match why.tag {
+        // SAFETY: the tag says the payload is the missing place.
+        abi::BoundaryTiledRefusalWireTag::Placeless => {
+            TiledRefusal::Placeless(from_placeless_wire(unsafe {
+                *why.borrow_payload_placeless_unchecked()
+            }))
+        }
+        abi::BoundaryTiledRefusalWireTag::FocusIsFloating => TiledRefusal::FocusIsFloating,
+    }
+}
+
+pub(crate) fn engine_route_choice(
+    choice: abi::BoundaryRouteChoice,
+) -> rift_core::routing::RouteChoice {
+    use abi::BoundaryRouteChoiceTag as Tag;
+    use rift_core::routing::{
+        Boundary, Cycle, FloatingFullscreen, FocusFloating, Forget, Fullscreen, ModeCommand,
+        ModeRefusal, Order, Placed, Resize, RouteChoice as C, Scroll, Select, Spill, Target,
+        ToggleFloat, ToggleFloatRefusal,
+    };
+    // SAFETY: each arm reads the payload its tag names; no payload holds anything refcounted.
+    unsafe {
+        match choice.tag {
+            Tag::Forgets => C::Forgets(match *choice.borrow_payload_forgets_unchecked() {
+                abi::BoundaryForgetWire::Workspace => Forget::Workspace,
+                abi::BoundaryForgetWire::Keep => Forget::Keep,
+            }),
+            Tag::Scroll => C::Scroll(match *choice.borrow_payload_scroll_unchecked() {
+                abi::BoundaryScrollWire::Carry => Scroll::Carry,
+                abi::BoundaryScrollWire::Reset => Scroll::Reset,
+            }),
+            Tag::ToggleFloat => {
+                let w = *choice.borrow_payload_toggle_float_unchecked();
+                C::ToggleFloat(match w.tag {
+                    abi::BoundaryToggleFloatWireTag::Float => ToggleFloat::Float(()),
+                    abi::BoundaryToggleFloatWireTag::Unfloat => ToggleFloat::Unfloat(()),
+                    abi::BoundaryToggleFloatWireTag::Refused => {
+                        ToggleFloat::Refused(match *w.borrow_payload_refused_unchecked() {
+                            abi::BoundaryToggleFloatRefusalWire::WorkspaceIsFloatingMode => {
+                                ToggleFloatRefusal::WorkspaceIsFloatingMode
+                            }
+                            abi::BoundaryToggleFloatRefusalWire::Unfocused => {
+                                ToggleFloatRefusal::Unfocused
+                            }
+                        })
+                    }
+                })
+            }
+            Tag::Fullscreen => {
+                let w = *choice.borrow_payload_fullscreen_unchecked();
+                C::Fullscreen(match w.tag {
+                    abi::BoundaryFullscreenWireTag::Floating => Fullscreen::Floating((), match *w
+                        .borrow_payload_floating_unchecked()
+                    {
+                        abi::BoundaryFloatingFullscreenWire::Enter => FloatingFullscreen::Enter,
+                        abi::BoundaryFloatingFullscreenWire::Leave => FloatingFullscreen::Leave,
+                        abi::BoundaryFloatingFullscreenWire::Switch => FloatingFullscreen::Switch,
+                    }),
+                    abi::BoundaryFullscreenWireTag::Tiled => Fullscreen::Tiled(()),
+                    abi::BoundaryFullscreenWireTag::Refused => Fullscreen::Refused(
+                        from_placeless_wire(*w.borrow_payload_refused_unchecked()),
+                    ),
+                })
+            }
+            Tag::FocusFloating => {
+                let w = *choice.borrow_payload_focus_floating_unchecked();
+                C::FocusFloating(match w.tag {
+                    abi::BoundaryFocusFloatingWireTag::ToTiled => FocusFloating::ToTiled(()),
+                    abi::BoundaryFocusFloatingWireTag::ToFloating => FocusFloating::ToFloating(()),
+                    abi::BoundaryFocusFloatingWireTag::Refused => FocusFloating::Refused(
+                        from_placeless_wire(*w.borrow_payload_refused_unchecked()),
+                    ),
+                })
+            }
+            Tag::Cycle => {
+                let w = *choice.borrow_payload_cycle_unchecked();
+                C::Cycle(match w.tag {
+                    abi::BoundaryCycleWireTag::FloatingLayout => Cycle::FloatingLayout(()),
+                    abi::BoundaryCycleWireTag::FloatingWindows => Cycle::FloatingWindows(()),
+                    abi::BoundaryCycleWireTag::Visible => Cycle::Visible(()),
+                    abi::BoundaryCycleWireTag::Refused => {
+                        Cycle::Refused(from_placeless_wire(*w.borrow_payload_refused_unchecked()))
+                    }
+                })
+            }
+            Tag::Select => {
+                let w = *choice.borrow_payload_select_unchecked();
+                C::Select(match w.tag {
+                    abi::BoundarySelectWireTag::Ascend => Select::Ascend(()),
+                    abi::BoundarySelectWireTag::Descend => Select::Descend(()),
+                    abi::BoundarySelectWireTag::Refused => {
+                        Select::Refused(from_tiled_refusal(*w.borrow_payload_refused_unchecked()))
+                    }
+                })
+            }
+            Tag::Resize => {
+                let w = *choice.borrow_payload_resize_unchecked();
+                C::Resize(match w.tag {
+                    abi::BoundaryResizeWireTag::Resize => Resize::Resize(()),
+                    abi::BoundaryResizeWireTag::Refused => {
+                        Resize::Refused(from_tiled_refusal(*w.borrow_payload_refused_unchecked()))
+                    }
+                })
+            }
+            Tag::ModeCommand => {
+                let w = *choice.borrow_payload_mode_command_unchecked();
+                C::ModeCommand(match w.tag {
+                    abi::BoundaryModeCommandWireTag::Act => ModeCommand::Act(()),
+                    abi::BoundaryModeCommandWireTag::Refused => {
+                        let why = *w.borrow_payload_refused_unchecked();
+                        ModeCommand::Refused(match why.tag {
+                            abi::BoundaryModeRefusalWireTag::Placeless => ModeRefusal::Placeless(
+                                from_placeless_wire(*why.borrow_payload_placeless_unchecked()),
+                            ),
+                            abi::BoundaryModeRefusalWireTag::LayoutIsAnotherMode => {
+                                ModeRefusal::LayoutIsAnotherMode
+                            }
+                        })
+                    }
+                })
+            }
+            Tag::Placed => {
+                let w = *choice.borrow_payload_placed_unchecked();
+                C::Placed(match w.tag {
+                    abi::BoundaryPlacedWireTag::Act => Placed::Act(()),
+                    abi::BoundaryPlacedWireTag::Refused => {
+                        Placed::Refused(from_placeless_wire(*w.borrow_payload_refused_unchecked()))
+                    }
+                })
+            }
+            Tag::NextInCycle => {
+                let w = *choice.borrow_payload_next_in_cycle_unchecked();
+                C::NextInCycle(match w.tag {
+                    abi::BoundaryMaybeIndexTag::Index => {
+                        Some(*w.borrow_payload_index_unchecked() as usize)
+                    }
+                    abi::BoundaryMaybeIndexTag::NoIndex => None,
+                })
+            }
+            Tag::Target => C::Target(match *choice.borrow_payload_target_unchecked() {
+                abi::BoundaryTargetWire::Selection => Target::Selection(()),
+                abi::BoundaryTargetWire::LastRaised => Target::LastRaised(()),
+                abi::BoundaryTargetWire::Nothing => Target::Nothing,
+            }),
+            Tag::Spill => {
+                let w = *choice.borrow_payload_spill_unchecked();
+                C::Spill(match w.tag {
+                    abi::BoundarySpillWireTag::Stay => Spill::Stay,
+                    abi::BoundarySpillWireTag::Spill => {
+                        Spill::Spill(match *w.borrow_payload_spill_unchecked() {
+                            abi::BoundaryOrderWire::AsIs => Order::AsIs,
+                            abi::BoundaryOrderWire::Reversed => Order::Reversed,
+                        })
+                    }
+                })
+            }
+            Tag::Boundary => {
+                let w = *choice.borrow_payload_boundary_unchecked();
+                C::Boundary(match w.tag {
+                    abi::BoundaryBoundaryWireTag::Hit => Boundary::Hit,
+                    abi::BoundaryBoundaryWireTag::Running => {
+                        Boundary::Running(*w.borrow_payload_running_unchecked())
+                    }
+                })
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The layout engine's remaining placement choices.
 
 pub(crate) fn engine_place_question(

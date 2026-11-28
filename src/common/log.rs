@@ -118,6 +118,10 @@ fn show_roc_core() {
         let divergences = crate::roc_path::MODES.divergences();
         println!("roc-core: mode divergences: {divergences}");
         tracing::info!(divergences, "roc-core: mode divergences");
+        // The engine's command routing, the Roc core's (the Rust answers its shadow).
+        let divergences = crate::roc_path::ROUTES.divergences();
+        println!("roc-core: route divergences: {divergences}");
+        tracing::info!(divergences, "roc-core: route divergences");
         // The reconciler, the Roc core's (the Rust core its shadow, retired at a difference).
         let divergences = crate::roc_path::RECONCILER.divergences();
         println!("roc-core: reconciler divergences: {divergences}");

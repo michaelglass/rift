@@ -259,6 +259,11 @@ pub(crate) static GEOMETRY: Family = Family::new();
 #[cfg(feature = "roc-core")]
 pub(crate) static MODES: Family = Family::new();
 
+/// The engine's command routing (`rift_core::routing`, `EngineRoutes.roc`): which route each
+/// command takes.
+#[cfg(feature = "roc-core")]
+pub(crate) static ROUTES: Family = Family::new();
+
 /// The reconciler (`rift_core::RustCore` and the Roc core's `step`): every effect it decides.
 #[cfg(feature = "roc-core")]
 pub(crate) static RECONCILER: Family = Family::new();

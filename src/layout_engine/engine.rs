@@ -379,6 +379,32 @@ impl LayoutEngine {
         rust
     }
 
+    /// One of the engine's routing questions, answered in its own kind: the Rust core's answer,
+    /// its payloads (a window, the layout found, a system) its own, and under `roc-core` the Roc
+    /// core's word for it, which decides (a different word, or one of another kind, reported; the
+    /// Rust answer stands). Payloads never cross.
+    fn routing<A: rift_core::routing::RouteAsk>(ask: A) -> A::Answer {
+        #[cfg(feature = "roc-core")]
+        let question = ask.question();
+        let rust = ask.answer();
+        #[cfg(feature = "roc-core")]
+        {
+            let word = A::word(&rust);
+            let roc = rift_core_roc::routing::engine_route(question);
+            let _ = crate::roc_path::decided(
+                &crate::roc_path::ROUTES,
+                "engine_route",
+                &[],
+                &question,
+                word,
+                &A::choice(word),
+                Ok(roc),
+                A::of,
+            );
+        }
+        rust
+    }
+
     /// One of the engine's mode and restructuring choices, answered in its own kind: the Rust
     /// core's answer, and under `roc-core` the Roc core's, which decides (a difference, or an
     /// answer of another kind, reported; the Rust answer stands). A stack toggle's raised windows
@@ -2822,14 +2848,14 @@ impl LayoutEngine {
     ) -> EventResponse {
         use rift_core::routing::{Forget, Scroll};
         let kind = command_kind(&command);
-        if rift_core::routing::forgets(kind) == Forget::Workspace
+        if Self::routing(rift_core::routing::ForgetsAsk(kind)) == Forget::Workspace
             && let Some(workspace) = space.and_then(|space| {
                 self.workspaces.reading(window_store.read()).active_workspace(space)
             })
         {
             self.forget_native_layout_for_workspace(workspace);
         }
-        if rift_core::routing::scroll(kind) == Scroll::Reset {
+        if Self::routing(rift_core::routing::ScrollAsk(kind)) == Scroll::Reset {
             self.scroll_boundary = None;
         }
         if let Some(space) = space {
@@ -2895,7 +2921,7 @@ impl LayoutEngine {
             } else {
                 SpaceMode::Tiling
             };
-            match rift_core::routing::toggle_float(mode, focus) {
+            match Self::routing(rift_core::routing::ToggleFloatAsk { mode, focus }) {
                 ToggleFloat::Refused(_) => return EventResponse::default(),
                 ToggleFloat::Unfloat(wid) => {
                     if let Some(space) = space {
@@ -2990,7 +3016,11 @@ impl LayoutEngine {
                 _ => FullscreenFocus::NotFloating,
             };
             let asked = crate::layout_engine::floating::core_kind(target);
-            match rift_core::routing::fullscreen(fullscreen_focus, asked, place) {
+            match Self::routing(rift_core::routing::FullscreenAsk {
+                focus: fullscreen_focus,
+                asked,
+                place,
+            }) {
                 Fullscreen::Refused(_) => return EventResponse::default(),
                 Fullscreen::Tiled(At { workspace, layout, .. }) => {
                     let within_gaps = matches!(command, LayoutCommand::ToggleFullscreenWithinGaps);
@@ -3058,7 +3088,7 @@ impl LayoutEngine {
                     },
                     raised,
                     selection,
-                ) = match rift_core::routing::focus_floating(focus, place) {
+                ) = match Self::routing(rift_core::routing::FocusFloatingAsk { focus, place }) {
                     FocusFloating::Refused(_) => return EventResponse::default(),
                     FocusFloating::ToTiled(at) => {
                         let system = &self.workspaces[at.workspace].layout_system;
@@ -3075,8 +3105,13 @@ impl LayoutEngine {
                         (at, windows, selection)
                     }
                 };
-                let (raise_windows, focus_window) =
-                    rift_core::routing::focus_floating_target(raised, selection);
+                use rift_core::routing::Target;
+                let (raise_windows, target) =
+                    Self::routing(rift_core::routing::TargetAsk { raised, selection });
+                let focus_window = match target {
+                    Target::Selection(w) | Target::LastRaised(w) => Some(w),
+                    Target::Nothing => None,
+                };
                 let response = EventResponse {
                     changed: true,
                     raise_windows,
@@ -3088,7 +3123,8 @@ impl LayoutEngine {
             }
 
             LayoutCommand::SwapWindows(a, b) => {
-                let Placed::Act(At { workspace, layout, .. }) = rift_core::routing::placed(place)
+                let Placed::Act(At { workspace, layout, .. }) =
+                    Self::routing(rift_core::routing::PlacedAsk(place))
                 else {
                     return EventResponse::default();
                 };
@@ -3121,7 +3157,8 @@ impl LayoutEngine {
                         workspace: workspace_id,
                         layout,
                     },
-                ) = match rift_core::routing::cycle(focus, cycle_place) {
+                ) = match Self::routing(rift_core::routing::CycleAsk { focus, place: cycle_place })
+                {
                     Cycle::Refused(_) => return EventResponse::default(),
                     Cycle::FloatingLayout((system, at)) => (system.cycle_windows(at.layout), at),
                     Cycle::FloatingWindows(at) => (
@@ -3140,12 +3177,15 @@ impl LayoutEngine {
                         (windows, at)
                     }
                 };
-                let focus_window = rift_core::routing::next_in_cycle(
-                    &windows,
-                    self.floats.focused(),
-                    self.workspaces[workspace_id].layout_system.selected_window(layout),
+                let focused = self.floats.focused();
+                let selected = self.workspaces[workspace_id].layout_system.selected_window(layout);
+                let focus_window = Self::routing(rift_core::routing::NextInCycleAsk {
+                    len: windows.len(),
+                    focused: windows.iter().position(|&w| Some(w) == focused),
+                    selected: windows.iter().position(|&w| Some(w) == selected),
                     forward,
-                );
+                })
+                .map(|at| windows[at]);
                 let response = EventResponse {
                     changed: true,
                     focus_window,
@@ -3157,7 +3197,9 @@ impl LayoutEngine {
             }
 
             LayoutCommand::MoveFocus(direction) => {
-                let Placed::Act(At { space, .. }) = rift_core::routing::placed(place) else {
+                let Placed::Act(At { space, .. }) =
+                    Self::routing(rift_core::routing::PlacedAsk(place))
+                else {
                     return EventResponse::default();
                 };
                 debug!(
@@ -3180,7 +3222,7 @@ impl LayoutEngine {
                     SelectCommand::Ascend
                 };
                 let (At { workspace, layout, .. }, focus_move) =
-                    match rift_core::routing::select(command, focus, place) {
+                    match Self::routing(rift_core::routing::SelectAsk { command, focus, place }) {
                         Select::Refused(_) => return EventResponse::default(),
                         Select::Ascend(at) => (at, Focus::Ascend),
                         Select::Descend(at) => (at, Focus::Descend),
@@ -3195,7 +3237,7 @@ impl LayoutEngine {
                     space,
                     workspace: workspace_id,
                     layout,
-                }) = rift_core::routing::placed(place)
+                }) = Self::routing(rift_core::routing::PlacedAsk(place))
                 else {
                     return EventResponse::default();
                 };
@@ -3230,9 +3272,14 @@ impl LayoutEngine {
                     Direction::Right | Direction::Down => Toward::End,
                     Direction::Left | Direction::Up => Toward::Start,
                 };
-                if let (Spill::Spill(order), Some((space, target_workspace))) =
-                    (rift_core::routing::spill(changed, next_mode, toward), adjacent)
-                {
+                if let (Spill::Spill(order), Some((space, target_workspace))) = (
+                    Self::routing(rift_core::routing::SpillAsk {
+                        moved: changed,
+                        next: next_mode,
+                        toward,
+                    }),
+                    adjacent,
+                ) {
                     let mut windows = self.workspaces[workspace_id]
                         .layout_system
                         .windows(layout, WindowQuery::Selection);
@@ -3265,7 +3312,8 @@ impl LayoutEngine {
             | LayoutCommand::ConsumeOrExpelWindow(_)
             | LayoutCommand::UnjoinWindows
             | LayoutCommand::Balance => {
-                let Placed::Act(At { workspace, layout, .. }) = rift_core::routing::placed(place)
+                let Placed::Act(At { workspace, layout, .. }) =
+                    Self::routing(rift_core::routing::PlacedAsk(place))
                 else {
                     return EventResponse::default();
                 };
@@ -3283,7 +3331,8 @@ impl LayoutEngine {
                 EventResponse::default()
             }
             LayoutCommand::ToggleStack => {
-                let Placed::Act(At { workspace, layout, .. }) = rift_core::routing::placed(place)
+                let Placed::Act(At { workspace, layout, .. }) =
+                    Self::routing(rift_core::routing::PlacedAsk(place))
                 else {
                     return EventResponse::default();
                 };
@@ -3294,7 +3343,8 @@ impl LayoutEngine {
                 )
             }
             LayoutCommand::ToggleOrientation => {
-                let Placed::Act(At { workspace, layout, .. }) = rift_core::routing::placed(place)
+                let Placed::Act(At { workspace, layout, .. }) =
+                    Self::routing(rift_core::routing::PlacedAsk(place))
                 else {
                     return EventResponse::default();
                 };
@@ -3309,7 +3359,7 @@ impl LayoutEngine {
             | LayoutCommand::ResizeWindowShrink(_)
             | LayoutCommand::ResizeWindowBy { .. } => {
                 let Resize::Resize(At { workspace, layout, .. }) =
-                    rift_core::routing::resize(focus, place)
+                    Self::routing(rift_core::routing::ResizeAsk { focus, place })
                 else {
                     return EventResponse::default();
                 };
@@ -3331,9 +3381,9 @@ impl LayoutEngine {
             | LayoutCommand::AdjustMasterCount { .. }
             | LayoutCommand::PromoteToMaster
             | LayoutCommand::SwapMasterStack => {
-                let ModeCommand::Act((system, At { layout, .. })) =
-                    rift_core::routing::mode_command(master_place(&mut self.workspaces, place))
-                else {
+                let ModeCommand::Act((system, At { layout, .. })) = Self::routing(
+                    rift_core::routing::ModeCommandAsk(master_place(&mut self.workspaces, place)),
+                ) else {
                     return EventResponse::default();
                 };
                 match command {
@@ -3350,9 +3400,9 @@ impl LayoutEngine {
                 EventResponse::default()
             }
             LayoutCommand::RotateMasterStackNext | LayoutCommand::RotateMasterStackPrev => {
-                let ModeCommand::Act((system, At { workspace, layout, .. })) =
-                    rift_core::routing::mode_command(master_place(&mut self.workspaces, place))
-                else {
+                let ModeCommand::Act((system, At { workspace, layout, .. })) = Self::routing(
+                    rift_core::routing::ModeCommandAsk(master_place(&mut self.workspaces, place)),
+                ) else {
                     return EventResponse::default();
                 };
                 let backwards = matches!(command, LayoutCommand::RotateMasterStackPrev);
@@ -3376,7 +3426,10 @@ impl LayoutEngine {
                         layout,
                         ..
                     },
-                )) = rift_core::routing::mode_command(strip_place(&mut self.workspaces, place))
+                )) = Self::routing(rift_core::routing::ModeCommandAsk(strip_place(
+                    &mut self.workspaces,
+                    place,
+                )))
                 else {
                     return EventResponse::default();
                 };
@@ -3393,7 +3446,11 @@ impl LayoutEngine {
                                 .map(|(_, amount)| amount);
                             let threshold =
                                 self.layout_settings.scrolling.gestures.workspace_switch_threshold;
-                            match rift_core::routing::boundary(run, excess, threshold) {
+                            match Self::routing(rift_core::routing::BoundaryAsk {
+                                run,
+                                excess,
+                                threshold,
+                            }) {
                                 rift_core::routing::Boundary::Hit => {
                                     self.scroll_boundary = None;
                                     response.boundary_hit = Some(direction);
@@ -5529,6 +5586,110 @@ mod tests {
         assert_eq!(
             LayoutEngine::displaying(&moving(Origin::Unassigned, here)),
             Move::Unassigned
+        );
+    }
+
+    /// Every kind of routing question through the engine's door, the payloads (a window, a
+    /// layout's handle) put back; under `roc-core` the Roc core answers too (a different word, or
+    /// one of another kind, fails here).
+    #[test]
+    fn each_route_question_answers_in_its_own_kind() {
+        use rift_core::floats::FullscreenKind::{Full, WithinGaps};
+        use rift_core::mode_switch::Mode;
+        use rift_core::routing::*;
+        let w = WindowId::new(7, 1);
+        let at = 'L';
+        assert_eq!(
+            LayoutEngine::routing(ForgetsAsk(CommandKind::Balance)),
+            Forget::Workspace
+        );
+        assert_eq!(
+            LayoutEngine::routing(ScrollAsk(CommandKind::ScrollStrip)),
+            Scroll::Carry
+        );
+        assert_eq!(
+            LayoutEngine::routing(ToggleFloatAsk {
+                mode: SpaceMode::Tiling,
+                focus: Focus::Tiled(w)
+            }),
+            ToggleFloat::Float(w)
+        );
+        assert_eq!(
+            LayoutEngine::routing(FullscreenAsk {
+                focus: FullscreenFocus::Floating(w, Some(WithinGaps)),
+                asked: Full,
+                place: Place::<char>::NoCommandSpace,
+            }),
+            Fullscreen::Floating(w, FloatingFullscreen::Switch)
+        );
+        assert_eq!(
+            LayoutEngine::routing(FocusFloatingAsk {
+                focus: Focus::Floating(w),
+                place: Place::Layout(at)
+            }),
+            FocusFloating::ToTiled(at)
+        );
+        assert_eq!(
+            LayoutEngine::routing(CycleAsk {
+                focus: Focus::<WindowId>::Unfocused,
+                place: CyclePlace::<u8, char>::Layout(at),
+            }),
+            Cycle::Visible(at)
+        );
+        assert_eq!(
+            LayoutEngine::routing(SelectAsk {
+                command: SelectCommand::Ascend,
+                focus: Focus::Floating(w),
+                place: Place::Layout(at),
+            }),
+            Select::Refused(TiledRefusal::FocusIsFloating)
+        );
+        assert_eq!(
+            LayoutEngine::routing(ResizeAsk {
+                focus: Focus::Tiled(w),
+                place: Place::Layout(at)
+            }),
+            Resize::Resize(at)
+        );
+        assert_eq!(
+            LayoutEngine::routing(ModeCommandAsk(ModePlace::<char>::AnotherMode)),
+            ModeCommand::Refused(ModeRefusal::LayoutIsAnotherMode)
+        );
+        assert_eq!(
+            LayoutEngine::routing(PlacedAsk(Place::<char>::WorkspaceHasNoLayout)),
+            Placed::Refused(Placeless::WorkspaceHasNoLayout)
+        );
+        assert_eq!(
+            LayoutEngine::routing(NextInCycleAsk {
+                len: 3,
+                focused: Some(2),
+                selected: None,
+                forward: true
+            }),
+            Some(0)
+        );
+        assert_eq!(
+            LayoutEngine::routing(TargetAsk {
+                raised: vec![w, WindowId::new(7, 2)],
+                selection: None
+            }),
+            (vec![w], Target::LastRaised(WindowId::new(7, 2)))
+        );
+        assert_eq!(
+            LayoutEngine::routing(SpillAsk {
+                moved: false,
+                next: Some(Mode::Traditional),
+                toward: Toward::End
+            }),
+            Spill::Spill(Order::Reversed)
+        );
+        assert_eq!(
+            LayoutEngine::routing(BoundaryAsk {
+                run: Some(0.5),
+                excess: 0.5,
+                threshold: 1.0
+            }),
+            Boundary::Hit
         );
     }
 

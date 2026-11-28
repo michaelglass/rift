@@ -24,6 +24,7 @@ mod mode_switch;
 mod modes;
 mod native_memory;
 mod placement;
+mod routing;
 mod session;
 mod stack_tree;
 mod topology;
