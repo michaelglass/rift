@@ -103,7 +103,7 @@ collect() {
     pids=()
 }
 
-# `executable LOG`: the lib's test binary a `cargo test --no-run --message-format=json` built.
+# `executable LOG`: rift's lib test binary a `cargo test --no-run --message-format=json` built.
 executable() {
     python3 -c 'import json, sys
 for line in open(sys.argv[1]):
@@ -111,7 +111,8 @@ for line in open(sys.argv[1]):
         message = json.loads(line)
     except ValueError:
         continue
-    if message.get("executable") and message.get("target", {}).get("kind") == ["lib"]:
+    target = message.get("target", {})
+    if message.get("executable") and target.get("kind") == ["lib"] and target.get("name") == "rift_wm":
         print(message["executable"])' "$1" | tail -1
 }
 
@@ -133,26 +134,29 @@ clippy_gate() {
 }
 
 run fmt cargo +nightly fmt --all --check
-# The full run has no separate `cargo check`: its builds compile every plain target (the lib, the
-# binaries, every test; there are no examples or benches), and the clippy gate type-checks every
-# target with roc-core. check-fast keeps the roc-core check, its quick first answer.
+# The full run has no separate `cargo check`: its plain build compiles every plain target (the lib,
+# the binaries, every test, the examples), and the clippy gate type-checks every target with
+# roc-core. check-fast keeps the roc-core check, its quick first answer.
 if [ "$mode" != full ]; then
     run check-roc cargo check --locked --workspace --all-targets --features roc-core
 fi
 
-# The builds.
+# The builds. The roc-core ones stay two invocations: built together, the lib's would share
+# rift-core-roc's test-only features (count-allocations) and differ from a roc-core build. The full
+# run's plain targets are one invocation (every test, binary and example of the workspace; the
+# runs below reuse it, nextest included).
 run build-lib-roc cargo test --locked --lib --features roc-core --no-run --message-format=json
 run build-core-roc cargo nextest run -p rift-core-roc --features roc --no-run
-run build-core cargo nextest run -p rift-core --no-run
 if [ "$mode" = full ]; then
-    run build-lib cargo test --lib --no-run --message-format=json
-    run build-workspace cargo nextest run --workspace --no-run
+    run build-plain cargo test --workspace --no-run --message-format=json
+else
+    run build-core cargo nextest run -p rift-core --no-run
 fi
 lib_roc=$(executable "$logs/build-lib-roc.log")
 
 # The test runs, side by side.
 if [ "$mode" = full ]; then
-    lib=$(executable "$logs/build-lib.log")
+    lib=$(executable "$logs/build-plain.log")
     spawn lib "$lib"
     spawn lib-roc "$lib_roc"
     spawn core-roc cargo nextest run -p rift-core-roc --features roc --no-fail-fast
