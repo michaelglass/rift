@@ -1196,3 +1196,35 @@ fn windows_outside_the_old_layout_rejoin_a_new_mode_in_id_order() {
         win(8, 3)
     ]);
 }
+
+/// A window toggled floating from a command whose Space is another display's (macOS's active
+/// display moved, say to the desktop there, while the window kept rift's focus) leaves its own
+/// workspace's tree: it is never floating and tiled at once.
+#[test]
+fn a_window_floated_from_another_displays_command_leaves_its_own_tree() {
+    use crate::layout_engine::LayoutCommand;
+    let settings = VirtualWorkspaceSettings::default();
+    let (here, there) = (SpaceId::new(906), SpaceId::new(907));
+    let (mut engine, mut store) = fresh(&settings, &[(here, "left"), (there, "right")]);
+    let workspace = ws(&engine, store.view(), here, 0);
+    engine.switch_workspace_layout_mode(store.view(), here, workspace, LayoutMode::Bsp);
+    let (window, other) = (win(9, 1), win(9, 2));
+    open(&mut engine, &mut store.view_mut(), workspace, window);
+    open(&mut engine, &mut store.view_mut(), workspace, other);
+    let _ = engine.handle_event(&mut store.view_mut(), LayoutEvent::WindowFocused(here, window));
+    assert_eq!(engine.focused_window(), Some(window));
+    let frames = HashMap::default();
+    let _ = engine.handle_command(
+        &mut store.view_mut(),
+        Some(there),
+        &[here, there],
+        &frames,
+        LayoutCommand::ToggleWindowFloating,
+    );
+    assert!(engine.floats.is_floating(window));
+    let entry = &engine.workspaces[workspace];
+    let layout = entry.active_layout().expect("its layout");
+    assert_eq!(entry.layout_system.windows(layout, WindowQuery::All), vec![
+        other
+    ]);
+}

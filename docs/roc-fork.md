@@ -1549,12 +1549,41 @@ the cleared windows) are lists Roc allocates; the boundary reads and releases th
 
 With E1f-2, E1f is done.
 
+**Fix (2026-11-28): a window floated from another display's command leaves its own tree.**
+The lead asked whether the tiling-to-tiling switch's drop of a floating selection is reachable.
+A tiled tree holds a floating window only if something marks a window floating without taking it
+out of its tree. App rules (out of the target's tree, or every tree at discovery), relocation (out
+of the source's and the destination's), a restore (one location per saved window) and an addition
+(a floating addition never enters a tree) all take it out. The floating toggle did not: it took
+the window out of the tree of the workspace active on the *command's* Space, then marked it
+floating regardless. The command's Space is macOS's active display, and the window is rift's
+focused one; they part when the active display moves without a window rift manages taking focus
+(the desktop or an unmanaged app on another display: an app activation recomputes the main window,
+and an unmanaged one sends no `WindowFocused`). The window then stayed in its own tree, floating
+and tiled at once: a tile held empty while it floated. Now it leaves its own workspace's tree, and
+a requested frame is stored there, centred on that workspace's display.
+- Test: `a_window_floated_from_another_displays_command_leaves_its_own_tree` (engine persistence
+  tests). Plant 1/1 (the old lookup).
+
+**Upstream PR candidate** (the owner decides; nothing opened): upstream main (`d8b83aba`,
+2026-11-28) has the same code (`active_layout_for_space(space)` on the command's Space, then
+`add_floating` regardless).
+- One line: "Toggling floating from another display's command leaves the window in its tiled tree
+  while it floats."
+- Test: `a_window_floated_from_another_displays_command_leaves_its_own_tree`.
+- Fix: this commit on `rearch/roc-next` ("engine: a window floated from another display's command
+  leaves its own tree"); upstream's version removes from `workspace_for_window(wid)`'s layout.
+
 ### Follow-ups (named, not scheduled)
 
 - **The listing's Space as a type, not a convention.** Several engine paths
   `expect("a listed workspace has a Space")`: the invariant lives in a convention. When the
   workspaces core is next touched, see whether the listing can hand back (workspace, Space) pairs
   so the expect disappears (the lead's note on E1d-1).
+- **The mode switch's `laid` as a typed listing.** The engine assembles `Laid` from two reads
+  (`windows(.., All)` and `selected_window`) with one `expect("a layout selects one of its own
+  windows")`. The layout systems should hand back `Laid` themselves, so the engine never pairs the
+  two (the lead's note on E1f).
 - **Geometry as a pure core function the camera reads** (removing the `Spans` round trip). Judged
   after E1e-1: not small enough to fold into E1e. The scrolling system's `Geometry` is a cache
   with its own invalidation (`prepare_geometry`, the constraint-revision and projected-constraint

@@ -2906,39 +2906,30 @@ impl LayoutEngine {
                 self.floats.remove_floating(wid);
                 self.floats.set_last_focus(None);
             } else {
-                if let Some(space) = space {
-                    if let Some((ws_id, _)) =
-                        self.workspaces.reading(window_store.read()).active_layout_for_space(space)
+                // The window leaves its own workspace's tree, whichever display the command came
+                // from: macOS's active display can move (to another display's desktop, say) while
+                // the window keeps rift's focus.
+                if let Some(ws_id) = window_store.read().workspace_for_window(wid) {
+                    self.workspaces[ws_id].layout_system.update(WindowChange::Remove(wid));
+                    let home = self.workspaces.reading(window_store.read()).workspace_space(ws_id);
+                    if options != ToggleWindowFloatingOptions::default()
+                        && let (Some(center), Some(size), Some(current)) = (
+                            home.and_then(|home| visible_space_frames.get(&home))
+                                .map(|frame| frame.mid()),
+                            self.workspaces[ws_id].layout_state.active_size(),
+                            window_store.window(wid).map(|window| window.frame_monotonic()),
+                        )
                     {
-                        self.workspaces[ws_id].layout_system.update(WindowChange::Remove(wid));
-                        if options != ToggleWindowFloatingOptions::default()
-                            && let (Some(center), Some(size), Some(current)) = (
-                                visible_space_frames.get(&space).map(|frame| frame.mid()),
-                                self.workspaces[ws_id].layout_state.active_size(),
-                                window_store.window(wid).map(|window| window.frame_monotonic()),
-                            )
-                        {
-                            let screen = CGRect::new(
-                                CGPoint::new(
-                                    center.x - size.width / 2.0,
-                                    center.y - size.height / 2.0,
-                                ),
-                                size,
-                            );
-                            let frame = requested_floating_frame(
-                                current,
-                                screen,
-                                options.center,
-                                options.size,
-                            );
-                            self.floats.store(ws_id, wid, frame);
-                        }
-                    } else {
-                        debug!(
-                            "No active workspace/layout for space {:?}; leaving window {:?} out of tiling removal",
-                            space, wid
+                        let screen = CGRect::new(
+                            CGPoint::new(center.x - size.width / 2.0, center.y - size.height / 2.0),
+                            size,
                         );
+                        let frame =
+                            requested_floating_frame(current, screen, options.center, options.size);
+                        self.floats.store(ws_id, wid, frame);
                     }
+                } else {
+                    debug!("Window {:?} is in no workspace; no tiling tree to leave", wid);
                 }
                 self.floats.add_floating(wid);
                 self.floats.set_last_focus(Some(wid));
