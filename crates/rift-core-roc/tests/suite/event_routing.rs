@@ -4,8 +4,8 @@
 use std::collections::HashSet;
 
 use rift_core::event_routing::{
-    ClaimState, EventRouteQuestion as Q, FocusNow, FocusOwner, Home, Ordered, Placement,
-    SelectionAt, Subject, choose_event,
+    ClaimState, EventRouteQuestion as Q, Floats, FocusNow, FocusOwner, Home, LayoutChange, Ordered,
+    Outcome, Placement, RuleFocus, SelectionAt, Showing, Source, Subject, choose_event,
 };
 use rift_core::mode_switch::Mode;
 
@@ -32,7 +32,7 @@ impl Rng {
     fn below(&mut self, n: u64) -> u64 { self.next() % n }
 
     fn question(&mut self) -> Q {
-        match self.below(5) {
+        match self.below(8) {
             0 => Q::Added(if self.below(2) == 0 {
                 Home::Known(())
             } else {
@@ -69,11 +69,45 @@ impl Rng {
             } else {
                 Ordered::Visible
             }),
-            _ => Q::AppQuit(match self.below(3) {
+            4 => Q::AppQuit(match self.below(3) {
                 0 => FocusOwner::QuittingApp,
                 1 => FocusOwner::OtherApp,
                 _ => FocusOwner::NoFocus,
             }),
+            5 => Q::Mark(MODES[self.below(6) as usize]),
+            6 => Q::Settle(if self.below(4) == 0 {
+                Outcome::Relocated
+            } else {
+                Outcome::Stayed {
+                    source: if self.below(2) == 0 {
+                        Source::Known
+                    } else {
+                        Source::Discovered
+                    },
+                    floats: if self.below(2) == 0 {
+                        Floats::Floats
+                    } else {
+                        Floats::Tiles
+                    },
+                    focus: if self.below(2) == 0 {
+                        RuleFocus::Requested(())
+                    } else {
+                        RuleFocus::NoRequest
+                    },
+                }
+            }),
+            _ => Q::RuleFocus {
+                focus: match self.below(3) {
+                    0 => RuleFocus::Requested(Showing::RequestedWorkspace),
+                    1 => RuleFocus::Requested(Showing::Another),
+                    _ => RuleFocus::NoRequest,
+                },
+                change: if self.below(2) == 0 {
+                    LayoutChange::Changed
+                } else {
+                    LayoutChange::Unchanged
+                },
+            },
         }
     }
 }
@@ -91,8 +125,9 @@ fn the_roc_core_routes_the_engines_events_as_the_rust_core_does() {
         assert_eq!(roc, rust, "case {case}: {question:?}");
         seen.insert(format!("{rust:?}"));
     }
-    // Added 2, Gate 2, Focused 4 + Tiled (select x report: 4), Resized 2, AppQuit 2.
-    assert!(seen.len() >= 16 || cases < 1000, "answers reached: {seen:?}");
+    // Added 2, Gate 2, Focused 4 + Tiled (select x report: 4), Resized 2, AppQuit 2, Mark 2,
+    // Settle 1 + Stayed (4 scrubs, preserve where it can vary: 6), RuleFocus 4.
+    assert!(seen.len() >= 28 || cases < 1000, "answers reached: {seen:?}");
     eprintln!(
         "engine event: {cases} questions answered alike ({} answers)",
         seen.len()

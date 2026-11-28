@@ -5471,6 +5471,77 @@ pub(crate) fn engine_event_question(
             }),
             Tag::AppQuit
         ),
+        Q::Mark(target) => union!(
+            BoundaryEventRouteQuestion,
+            BoundaryEventRouteQuestionPayload.mark(mode_wire(target)),
+            Tag::Mark
+        ),
+        Q::Settle(outcome) => {
+            use abi::BoundaryOutcomeWireTag as K;
+            use rift_core::event_routing::{Floats, Outcome, RuleFocus, Source};
+            let outcome = match outcome {
+                Outcome::Relocated => {
+                    union!(
+                        BoundaryOutcomeWire,
+                        BoundaryOutcomeWirePayload.relocated,
+                        K::Relocated
+                    )
+                }
+                Outcome::Stayed { source, floats, focus } => union!(
+                    BoundaryOutcomeWire,
+                    BoundaryOutcomeWirePayload.stayed(abi::BoundaryStayedFactsWire {
+                        source: match source {
+                            Source::Known => abi::BoundarySourceWire::Known,
+                            Source::Discovered => abi::BoundarySourceWire::Discovered,
+                        },
+                        floats: match floats {
+                            Floats::Floats => abi::BoundaryFloatsWire::Floats,
+                            Floats::Tiles => abi::BoundaryFloatsWire::Tiles,
+                        },
+                        focus: match focus {
+                            RuleFocus::Requested(()) => abi::BoundaryRuleFocusWordWire::Requested,
+                            RuleFocus::NoRequest => abi::BoundaryRuleFocusWordWire::NoRequest,
+                        },
+                    }),
+                    K::Stayed
+                ),
+            };
+            union!(
+                BoundaryEventRouteQuestion,
+                BoundaryEventRouteQuestionPayload.settle(outcome),
+                Tag::Settle
+            )
+        }
+        Q::RuleFocus { focus, change } => {
+            use abi::BoundaryRuleFocusShowingWireTag as K;
+            use rift_core::event_routing::{LayoutChange, RuleFocus, Showing};
+            let focus = match focus {
+                RuleFocus::Requested(showing) => union!(
+                    BoundaryRuleFocusShowingWire,
+                    BoundaryRuleFocusShowingWirePayload.requested(match showing {
+                        Showing::RequestedWorkspace => abi::BoundaryShowingWire::RequestedWorkspace,
+                        Showing::Another => abi::BoundaryShowingWire::Another,
+                    }),
+                    K::Requested
+                ),
+                RuleFocus::NoRequest => union!(
+                    BoundaryRuleFocusShowingWire,
+                    BoundaryRuleFocusShowingWirePayload.no_request,
+                    K::NoRequest
+                ),
+            };
+            union!(
+                BoundaryEventRouteQuestion,
+                BoundaryEventRouteQuestionPayload.rule_focus(abi::BoundaryRuleFocusQuestion {
+                    focus,
+                    change: match change {
+                        LayoutChange::Changed => abi::BoundaryLayoutChangeWire::Changed,
+                        LayoutChange::Unchanged => abi::BoundaryLayoutChangeWire::Unchanged,
+                    },
+                }),
+                Tag::RuleFocus
+            )
+        }
     }
 }
 
@@ -5525,6 +5596,43 @@ pub(crate) fn engine_event_choice(
                 abi::BoundaryFocusAfterQuitWire::Clear => FocusAfterQuit::Clear,
                 abi::BoundaryFocusAfterQuitWire::Keep => FocusAfterQuit::Keep,
             }),
+            Tag::Mark => C::Mark(match *choice.borrow_payload_mark_unchecked() {
+                abi::BoundaryMarkWire::ClearFloating => {
+                    rift_core::event_routing::Mark::ClearFloating
+                }
+                abi::BoundaryMarkWire::Keep => rift_core::event_routing::Mark::Keep,
+            }),
+            Tag::Settle => {
+                use rift_core::event_routing::{Preserve, Scrub, Settle};
+                let w = *choice.borrow_payload_settle_unchecked();
+                C::Settle(match w.tag {
+                    abi::BoundarySettleWireTag::Relocated => Settle::Relocated,
+                    abi::BoundarySettleWireTag::Stayed => {
+                        let stayed = *w.borrow_payload_stayed_unchecked();
+                        Settle::Stayed {
+                            scrub: match stayed.scrub {
+                                abi::BoundaryScrubWire::FromTarget => Scrub::FromTarget,
+                                abi::BoundaryScrubWire::Untouched => Scrub::Untouched,
+                                abi::BoundaryScrubWire::AllButTarget => Scrub::AllButTarget,
+                                abi::BoundaryScrubWire::All => Scrub::All,
+                            },
+                            preserve: match stayed.preserve {
+                                abi::BoundaryPreserveWire::KeepSelection => Preserve::KeepSelection,
+                                abi::BoundaryPreserveWire::LetGo => Preserve::LetGo,
+                            },
+                        }
+                    }
+                })
+            }
+            Tag::RuleFocus => {
+                use rift_core::event_routing::RuleFocusRoute;
+                C::RuleFocus(match *choice.borrow_payload_rule_focus_unchecked() {
+                    abi::BoundaryRuleFocusRouteWire::Defer => RuleFocusRoute::Defer((), ()),
+                    abi::BoundaryRuleFocusRouteWire::Commit => RuleFocusRoute::Commit(()),
+                    abi::BoundaryRuleFocusRouteWire::Changed => RuleFocusRoute::Changed,
+                    abi::BoundaryRuleFocusRouteWire::Quiet => RuleFocusRoute::Quiet,
+                })
+            }
         }
     }
 }

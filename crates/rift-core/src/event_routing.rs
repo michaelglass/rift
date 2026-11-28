@@ -402,6 +402,14 @@ pub enum EventRouteQuestion {
     Focused(Placement<(), ()>),
     Resized(Ordered),
     AppQuit(FocusOwner),
+    Mark(Mode),
+    Settle(Outcome),
+    /// The rule's request without its window and workspace, but with whether that workspace is
+    /// shown.
+    RuleFocus {
+        focus: RuleFocus<Showing>,
+        change: LayoutChange,
+    },
 }
 
 /// An event routing answer, as words.
@@ -412,6 +420,9 @@ pub enum EventRouteChoice {
     Focused(FocusedRoute<(), ()>),
     Resized(Resized),
     AppQuit(FocusAfterQuit),
+    Mark(Mark),
+    Settle(Settle),
+    RuleFocus(RuleFocusRoute<(), ()>),
 }
 
 /// The answer to `question`, from the functions above.
@@ -425,6 +436,11 @@ pub fn choose_event(question: EventRouteQuestion) -> EventRouteChoice {
         EventRouteQuestion::Focused(placement) => EventRouteChoice::Focused(focused(placement)),
         EventRouteQuestion::Resized(ordered) => EventRouteChoice::Resized(resized(ordered)),
         EventRouteQuestion::AppQuit(app) => EventRouteChoice::AppQuit(app_quit(app)),
+        EventRouteQuestion::Mark(target) => EventRouteChoice::Mark(observed_mark(target)),
+        EventRouteQuestion::Settle(outcome) => EventRouteChoice::Settle(settle(outcome)),
+        EventRouteQuestion::RuleFocus { focus, change } => {
+            EventRouteChoice::RuleFocus(rule_focus(focus.map(|showing| ((), (), showing)), change))
+        }
     }
 }
 
@@ -511,6 +527,59 @@ macro_rules! plain_event {
 plain_event!(GateAsk, Subject, Gate, Gate, gate);
 plain_event!(ResizedAsk, Ordered, Resized, Resized, resized);
 plain_event!(AppQuitAsk, FocusOwner, AppQuit, FocusAfterQuit, app_quit);
+plain_event!(MarkAsk, Mode, Mark, Mark, observed_mark);
+plain_event!(SettleAsk, Outcome, Settle, Settle, settle);
+
+/// An observation's rule focus: the window and its workspace are the request's own, moved into
+/// the route.
+pub struct RuleFocusAsk<W, K> {
+    pub focus: RuleFocus<(W, K, Showing)>,
+    pub change: LayoutChange,
+}
+
+impl<W, K> RuleFocusAsk<W, K> {
+    fn showing(&self) -> RuleFocus<Showing> {
+        match &self.focus {
+            RuleFocus::Requested((_, _, showing)) => RuleFocus::Requested(*showing),
+            RuleFocus::NoRequest => RuleFocus::NoRequest,
+        }
+    }
+}
+
+impl<W, K> crate::routing::RouteAsk for RuleFocusAsk<W, K> {
+    type Answer = RuleFocusRoute<W, K>;
+    type Word = RuleFocusRoute<(), ()>;
+
+    event_word!(RuleFocus, RuleFocusRoute<(), ()>);
+
+    fn question(&self) -> EventRouteQuestion {
+        EventRouteQuestion::RuleFocus {
+            focus: self.showing(),
+            change: self.change,
+        }
+    }
+
+    fn word(&self) -> RuleFocusRoute<(), ()> {
+        rule_focus(self.showing().map(|showing| ((), (), showing)), self.change)
+    }
+
+    fn answer(self) -> RuleFocusRoute<W, K> { rule_focus(self.focus, self.change) }
+
+    fn fill(self, word: RuleFocusRoute<(), ()>) -> Result<RuleFocusRoute<W, K>, Self> {
+        let Self { focus, change } = self;
+        match (word, focus) {
+            (RuleFocusRoute::Changed, _) => Ok(RuleFocusRoute::Changed),
+            (RuleFocusRoute::Quiet, _) => Ok(RuleFocusRoute::Quiet),
+            (RuleFocusRoute::Defer((), ()), RuleFocus::Requested((w, k, _))) => {
+                Ok(RuleFocusRoute::Defer(w, k))
+            }
+            (RuleFocusRoute::Commit(()), RuleFocus::Requested((w, _, _))) => {
+                Ok(RuleFocusRoute::Commit(w))
+            }
+            (_, focus) => Err(Self { focus, change }),
+        }
+    }
+}
 
 /// A focus event: the window and the layout found are the facts' own, moved into the route.
 pub struct FocusedAsk<W, L>(pub Placement<W, L>);

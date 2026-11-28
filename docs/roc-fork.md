@@ -1726,7 +1726,21 @@ Space where none is known is unfillable.
 - Differential (`rift-core-roc/tests/suite/event_routing.rs`): 20 000 random questions, every
   answer (16) reached; check-fast cuts it to 2000. Tests: every kind through the door; a claim
   Roc holds where Rust lets it through is what happens, counted.
-- Plants 9/9 (one rewritten: it left a variable unused).
+- Plants 9/9 (one rewritten: it left a variable unused). The check's clippy gate first caught the
+  glue's `FocusedAppWire` (every variant ending in `App`): the type is `FocusOwner::{QuittingApp,
+  OtherApp, NoFocus}`, named for what it says.
+
+**E1h-2b (2026-11-28): the observed window's mark, settling and rule focus decide in Roc.**
+`MarkAsk`, `SettleAsk` and `RuleFocusAsk` join the event routing wire, through the same door and
+policy (a). The rule's request crosses only as whether its workspace is shown
+(`RuleFocus<Showing>`); its window and workspace are moved back into `Defer` or `Commit`, and a
+commit or deferral with no request is one the facts cannot fill.
+- Differential extended (20 000 questions, 29 answers). Tests: every kind through the door; a
+  commit where Rust defers is what happens, the window moved in, counted.
+- Plants 9/9.
+
+With E1h-2b, E1h is done, and with it E1: every decision the E1-0 inventory found in
+`engine.rs` now asks a core, the Roc core deciding (policy (a)) through its family's door.
 
 ### Follow-ups (named, not scheduled)
 
@@ -1747,7 +1761,7 @@ Space where none is known is unfillable.
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1h-2b, the observed window's mark, settling and rule focus decided in Roc.
+- Next: E1 is done (E1a through E1h); the lead names what follows.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

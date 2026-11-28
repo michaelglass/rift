@@ -727,6 +727,38 @@ mod tests {
         assert_eq!(family.divergences(), 2);
     }
 
+    /// The observed window's rule focus is the Roc core's too: a commit where Rust defers is what
+    /// happens, the window moved in, counted; a commit with no request has no window to move in,
+    /// so the Rust answer stands, counted.
+    #[test]
+    fn a_rule_focus_word_is_the_roc_cores() {
+        use rift_core::event_routing::{
+            EventRouteChoice, LayoutChange, RuleFocus, RuleFocusAsk, RuleFocusRoute, Showing,
+        };
+
+        use super::{Family, Report, filled_under};
+        let family = Family::new();
+        let hidden = RuleFocusAsk {
+            focus: RuleFocus::Requested(('w', 3u8, Showing::Another)),
+            change: LayoutChange::Unchanged,
+        };
+        let commit = EventRouteChoice::RuleFocus(RuleFocusRoute::Commit(()));
+        assert_eq!(
+            filled_under(Report::Counted, &family, "test", hidden, commit),
+            RuleFocusRoute::Commit('w')
+        );
+        assert_eq!(family.divergences(), 1);
+        let none = RuleFocusAsk::<char, u8> {
+            focus: RuleFocus::NoRequest,
+            change: LayoutChange::Changed,
+        };
+        assert_eq!(
+            filled_under(Report::Counted, &family, "test", none, commit),
+            RuleFocusRoute::Changed
+        );
+        assert_eq!(family.divergences(), 2);
+    }
+
     use rift_core::focus::plain::Desktop;
     use rift_core::lifecycle::WorkspaceMode;
     use rift_core::plain::Fact;

@@ -2559,7 +2559,9 @@ impl LayoutEngine {
                 // Workspace policy owns floating behavior without a global flag.
                 // Rule reapplication must not remove these windows from their groups.
                 let target_mode = system_mode(&self.workspaces[target_workspace].layout_system);
-                if rift_core::event_routing::observed_mark(target_mode) == Mark::ClearFloating {
+                if Self::eventing(rift_core::event_routing::MarkAsk(target_mode))
+                    == Mark::ClearFloating
+                {
                     self.floats.remove_floating(wid);
                 }
                 let floats = if self.floats.is_floating(wid) {
@@ -2593,7 +2595,7 @@ impl LayoutEngine {
                 };
                 let mut membership_changed = relocated;
                 if let Settle::Stayed { scrub, preserve } =
-                    rift_core::event_routing::settle(outcome)
+                    Self::eventing(rift_core::event_routing::SettleAsk(outcome))
                 {
                     match scrub {
                         Scrub::Untouched => {}
@@ -2678,7 +2680,7 @@ impl LayoutEngine {
                 } else {
                     LayoutChange::Unchanged
                 };
-                match rift_core::event_routing::rule_focus(focus, change) {
+                match Self::eventing(rift_core::event_routing::RuleFocusAsk { focus, change }) {
                     RuleFocusRoute::Defer(window, workspace) => {
                         app_rule_outcome.workspace_focus =
                             Some(AppRuleWorkspaceFocus { window, space, workspace });
@@ -5775,6 +5777,28 @@ mod tests {
         assert_eq!(
             LayoutEngine::eventing(AppQuitAsk(FocusOwner::QuittingApp)),
             FocusAfterQuit::Clear
+        );
+        assert_eq!(
+            LayoutEngine::eventing(MarkAsk(Mode::Floating)),
+            Mark::ClearFloating
+        );
+        assert_eq!(
+            LayoutEngine::eventing(SettleAsk(Outcome::Stayed {
+                source: Source::Discovered,
+                floats: Floats::Tiles,
+                focus: RuleFocus::NoRequest,
+            })),
+            Settle::Stayed {
+                scrub: Scrub::AllButTarget,
+                preserve: Preserve::KeepSelection
+            }
+        );
+        assert_eq!(
+            LayoutEngine::eventing(RuleFocusAsk {
+                focus: RuleFocus::Requested((w, 3u8, Showing::Another)),
+                change: LayoutChange::Unchanged,
+            }),
+            RuleFocusRoute::Defer(w, 3)
         );
     }
 

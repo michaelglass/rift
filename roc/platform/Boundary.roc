@@ -1279,11 +1279,41 @@ Boundary := [].{
 
 	FocusAfterQuitWire := [Clear, Keep]
 
+	MarkWire := [ClearFloating, Keep]
+
+	SourceWire := [Known, Discovered]
+
+	FloatsWire := [Floats, Tiles]
+
+	RuleFocusWordWire := [Requested, NoRequest]
+
+	StayedFactsWire := { source : SourceWire, floats : FloatsWire, focus : RuleFocusWordWire }
+
+	OutcomeWire := [Relocated, Stayed(StayedFactsWire)]
+
+	ScrubWire := [FromTarget, Untouched, AllButTarget, All]
+
+	PreserveWire := [KeepSelection, LetGo]
+
+	StayedSettleWire := { scrub : ScrubWire, preserve : PreserveWire }
+
+	SettleWire := [Relocated, Stayed(StayedSettleWire)]
+
+	ShowingWire := [RequestedWorkspace, Another]
+
+	RuleFocusShowingWire := [Requested(ShowingWire), NoRequest]
+
+	LayoutChangeWire := [Changed, Unchanged]
+
+	RuleFocusQuestion := { focus : RuleFocusShowingWire, change : LayoutChangeWire }
+
+	RuleFocusRouteWire := [Defer, Commit, Changed, Quiet]
+
 	## One of the engine's event routing questions.
-	EventRouteQuestion := [Added(HomeWire), Gate(SubjectWire), Focused(PlacementWire), Resized(OrderedWire), AppQuit(FocusOwnerWire)]
+	EventRouteQuestion := [Added(HomeWire), Gate(SubjectWire), Focused(PlacementWire), Resized(OrderedWire), AppQuit(FocusOwnerWire), Mark(ModeWire), Settle(OutcomeWire), RuleFocus(RuleFocusQuestion)]
 
 	## An event routing answer.
-	EventRouteChoice := [Added(AddedSpaceWire), Gate(GateWire), Focused(FocusedRouteWire), Resized(ResizedWire), AppQuit(FocusAfterQuitWire)]
+	EventRouteChoice := [Added(AddedSpaceWire), Gate(GateWire), Focused(FocusedRouteWire), Resized(ResizedWire), AppQuit(FocusAfterQuitWire), Mark(MarkWire), Settle(SettleWire), RuleFocus(RuleFocusRouteWire)]
 
 	## A routing answer.
 	RouteChoice := [Forgets(ForgetWire), Scroll(ScrollWire), ToggleFloat(ToggleFloatWire), Fullscreen(FullscreenWire), FocusFloating(FocusFloatingWire), Cycle(CycleWire), Select(SelectWire), Resize(ResizeWire), ModeCommand(ModeCommandWire), Placed(PlacedWire), NextInCycle(MaybeIndex), Target(TargetWire), Spill(SpillWire), Boundary(BoundaryWire), Step(StepWire), Named(NamedWire), Move(RoutedMoveWire), Moved(MovedWire)]

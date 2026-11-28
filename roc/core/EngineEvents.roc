@@ -30,6 +30,48 @@ EngineEvents := [].{
 					QuittingApp => AppQuit(Clear)
 					_ => AppQuit(Keep)
 				}
+			Mark(target) =>
+				match target {
+					Floating => Mark(ClearFloating)
+					_ => Mark(Keep)
+				}
+			Settle(outcome) =>
+				match outcome {
+					Relocated => Settle(Relocated)
+					Stayed(facts) => {
+						scrub = match facts.source {
+							Known =>
+								match facts.floats {
+									Floats => FromTarget
+									Tiles => Untouched
+								}
+							Discovered =>
+								match facts.floats {
+									Floats => All
+									Tiles => AllButTarget
+								}
+						}
+						preserve = match facts.floats {
+							Tiles =>
+								match facts.focus {
+									NoRequest => KeepSelection
+									Requested => LetGo
+								}
+							Floats => LetGo
+						}
+						Settle(Stayed({ scrub, preserve }))
+					}
+				}
+			RuleFocus(q) =>
+				match q.focus {
+					Requested(Another) => RuleFocus(Defer)
+					Requested(RequestedWorkspace) => RuleFocus(Commit)
+					NoRequest =>
+						match q.change {
+							Changed => RuleFocus(Changed)
+							Unchanged => RuleFocus(Quiet)
+						}
+				}
 		}
 
 	## A focus event: the selection moves unless the window is the focus already and the selection
