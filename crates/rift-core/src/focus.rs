@@ -760,8 +760,101 @@ pub fn focus_record<W: Copy>(workspace: bool, focus: Option<Committed<W>>) -> Fo
     }
     match focus.filter(|f| f.belongs) {
         None => FocusRecord::Cleared,
-        Some(f) if f.floating => FocusRecord::Floating(f.window),
-        Some(f) => FocusRecord::Tiled(f.window),
+        Some(f) => match belonging_record(f.window, f.floating) {
+            Recorded::Floating(w) => FocusRecord::Floating(w),
+            Recorded::Tiled(w) => FocusRecord::Tiled(w),
+        },
+    }
+}
+
+/// Where the committed focus of a window that belongs to the Space's workspace is recorded: it
+/// is only ever floating or tiled (no clearing: it belongs, and there is a workspace).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recorded<W> {
+    Floating(W),
+    Tiled(W),
+}
+
+pub fn belonging_record<W>(window: W, floating: bool) -> Recorded<W> {
+    if floating {
+        Recorded::Floating(window)
+    } else {
+        Recorded::Tiled(window)
+    }
+}
+
+/// What directional focus does from a floating focus, once the floating cycle has answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FloatingFocus<W> {
+    /// The cycle reached another floating window.
+    Cycled(W),
+    /// It reached none: the first visible tiled window takes focus, the tiled windows raised.
+    Tiled { window: W, raise: Vec<W> },
+    /// No floating window to cycle to and no tiled one to fall back on.
+    Nowhere,
+}
+
+pub fn after_floating_cycle<W: Copy>(cycled: Option<W>, tiled: Vec<W>) -> FloatingFocus<W> {
+    match (cycled, tiled.first().copied()) {
+        (Some(window), _) => FloatingFocus::Cycled(window),
+        (None, Some(window)) => FloatingFocus::Tiled { window, raise: tiled },
+        (None, None) => FloatingFocus::Nowhere,
+    }
+}
+
+/// What the layout's own directional focus came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Directional<W> {
+    /// It landed on a window of the active workspace.
+    Landed(W),
+    /// It did not: the layout's selection goes back to where it was, and the focus looks past the
+    /// layout's edge.
+    Missed(Undo<W>),
+}
+
+/// What a missed directional focus restores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Undo<W> {
+    Reselect(W),
+    NothingSelected,
+}
+
+/// `landed`, the layout's answer if it is a window of the active workspace; `previous`, the
+/// layout's selection before it moved.
+pub fn directional<W>(landed: Option<W>, previous: Option<W>) -> Directional<W> {
+    match (landed, previous) {
+        (Some(window), _) => Directional::Landed(window),
+        (None, Some(window)) => Directional::Missed(Undo::Reselect(window)),
+        (None, None) => Directional::Missed(Undo::NothingSelected),
+    }
+}
+
+/// The display a directional focus would cross to, as the crossing reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Neighbour<L> {
+    NoDisplay,
+    /// A display that way whose Space shows no layout.
+    NoLayout,
+    /// A display that way, its layout found (`L`, the host's handle on it).
+    Layout(L),
+}
+
+/// What a directional focus does about the neighbouring display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeighbourRoute<L> {
+    /// It tries to enter the neighbour's layout, falling back if it finds no window there.
+    Enter(L),
+    /// A neighbour with no layout ends the focus move: nothing, and no fallback.
+    GiveUp,
+    /// No neighbour: the fallback within the current workspace.
+    Fallback,
+}
+
+pub fn neighbour<L>(neighbour: Neighbour<L>) -> NeighbourRoute<L> {
+    match neighbour {
+        Neighbour::NoDisplay => NeighbourRoute::Fallback,
+        Neighbour::NoLayout => NeighbourRoute::GiveUp,
+        Neighbour::Layout(at) => NeighbourRoute::Enter(at),
     }
 }
 
@@ -1847,5 +1940,37 @@ mod tests {
             ),
             Unaffected
         );
+    }
+}
+
+#[cfg(test)]
+mod directional_tests {
+    use super::*;
+
+    #[test]
+    fn a_belonging_focus_is_recorded_floating_or_tiled_and_directional_focus_falls_back() {
+        assert_eq!(belonging_record(7u32, true), Recorded::Floating(7));
+        assert_eq!(belonging_record(7u32, false), Recorded::Tiled(7));
+        assert_eq!(
+            after_floating_cycle(Some(3u32), vec![1, 2]),
+            FloatingFocus::Cycled(3)
+        );
+        assert_eq!(after_floating_cycle(None, vec![1u32, 2]), FloatingFocus::Tiled {
+            window: 1,
+            raise: vec![1, 2]
+        });
+        assert_eq!(after_floating_cycle::<u32>(None, vec![]), FloatingFocus::Nowhere);
+        assert_eq!(directional(Some(4u32), Some(1)), Directional::Landed(4));
+        assert_eq!(
+            directional(None, Some(1u32)),
+            Directional::Missed(Undo::Reselect(1))
+        );
+        assert_eq!(
+            directional::<u32>(None, None),
+            Directional::Missed(Undo::NothingSelected)
+        );
+        assert_eq!(neighbour(Neighbour::Layout('L')), NeighbourRoute::Enter('L'));
+        assert_eq!(neighbour(Neighbour::<char>::NoLayout), NeighbourRoute::GiveUp);
+        assert_eq!(neighbour(Neighbour::<char>::NoDisplay), NeighbourRoute::Fallback);
     }
 }

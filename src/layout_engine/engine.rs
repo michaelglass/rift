@@ -1588,17 +1588,10 @@ impl LayoutEngine {
             return;
         };
         self.floats.set_focused(Some(window));
-        let committed = Committed {
-            window,
-            belongs: true,
-            floating: self.floats.is_floating(window),
-        };
-        match Self::focus(RecordAsk {
-            workspace: true,
-            focus: Some(committed),
-        }) {
-            FocusRecord::Floating(wid) => self.floats.set_last_focus(Some(wid)),
-            FocusRecord::Tiled(wid) => {
+        // The window belongs to the Space's workspace: its focus is recorded floating or tiled.
+        match rift_core::focus::belonging_record(window, self.floats.is_floating(window)) {
+            rift_core::focus::Recorded::Floating(wid) => self.floats.set_last_focus(Some(wid)),
+            rift_core::focus::Recorded::Tiled(wid) => {
                 let _ =
                     self.workspaces[ws_id].layout_system.focus(layout, Focus::Select(wid)).handled;
                 self.workspaces.set_last_focused_window(
@@ -1607,9 +1600,6 @@ impl LayoutEngine {
                     ws_id,
                     Some(wid),
                 );
-            }
-            FocusRecord::NoWorkspace | FocusRecord::Cleared => {
-                unreachable!("a window that belongs, with a workspace, is recorded")
             }
         }
     }
@@ -1661,33 +1651,38 @@ impl LayoutEngine {
 
         if is_floating {
             let windows = self.active_floating_windows_in_workspace(window_store.read(), space);
+            use rift_core::focus::FloatingFocus;
             let cycled = Self::focus(CycleAsk {
                 floating: windows,
                 focused: self.floats.focused(),
                 direction: super::systems::core_direction(direction),
             });
-            if let Some(window) = cycled {
-                return commit(self, window_store, current, window, Vec::new());
-            }
             let tiled = visible(self, window_store.read(), current);
-            return match tiled.first().copied() {
-                Some(window) => commit(self, window_store, current, window, tiled),
-                None => EventResponse::default(),
+            return match rift_core::focus::after_floating_cycle(cycled, tiled) {
+                FloatingFocus::Cycled(window) => {
+                    commit(self, window_store, current, window, Vec::new())
+                }
+                FloatingFocus::Tiled { window, raise } => {
+                    commit(self, window_store, current, window, raise)
+                }
+                FloatingFocus::Nowhere => EventResponse::default(),
             };
         }
 
         let system = &mut self.workspaces[ws_id].layout_system;
         let previous = system.selected_window(layout);
         let focus = system.focus(layout, Focus::Direction(direction));
-        if let Some(window) =
-            self.filter_active_workspace_window(window_store.read(), space, focus.window)
-        {
-            let raise =
-                self.filter_active_workspace_windows(window_store.read(), space, focus.raise);
-            return commit(self, window_store, current, window, raise);
-        }
-        if let Some(window) = previous {
-            self.workspaces[ws_id].layout_system.focus(layout, Focus::Select(window));
+        let landed = self.filter_active_workspace_window(window_store.read(), space, focus.window);
+        match rift_core::focus::directional(landed, previous) {
+            rift_core::focus::Directional::Landed(window) => {
+                let raise =
+                    self.filter_active_workspace_windows(window_store.read(), space, focus.raise);
+                return commit(self, window_store, current, window, raise);
+            }
+            rift_core::focus::Directional::Missed(rift_core::focus::Undo::Reselect(window)) => {
+                self.workspaces[ws_id].layout_system.focus(layout, Focus::Select(window));
+            }
+            rift_core::focus::Directional::Missed(rift_core::focus::Undo::NothingSelected) => {}
         }
         let scrolling = matches!(
             self.workspaces[ws_id].layout_system,
@@ -1701,17 +1696,30 @@ impl LayoutEngine {
             return EventResponse::default();
         }
 
-        if let Some(destination) =
-            self.next_space_for_direction(space, direction, visible_spaces, visible_space_frames)
-        {
-            let Some((ws, layout)) = self
+        use rift_core::focus::{Neighbour, NeighbourRoute};
+        let neighbour = match self.next_space_for_direction(
+            space,
+            direction,
+            visible_spaces,
+            visible_space_frames,
+        ) {
+            None => Neighbour::NoDisplay,
+            Some(destination) => match self
                 .workspaces
                 .reading(window_store.read())
                 .active_layout_for_space(destination)
-            else {
-                return EventResponse::default();
-            };
-            let target = (destination, ws, layout);
+            {
+                None => Neighbour::NoLayout,
+                Some((ws, layout)) => Neighbour::Layout((destination, ws, layout)),
+            },
+        };
+        let entered = match rift_core::focus::neighbour(neighbour) {
+            NeighbourRoute::GiveUp => return EventResponse::default(),
+            NeighbourRoute::Fallback => None,
+            NeighbourRoute::Enter(target) => Some(target),
+        };
+        if let Some(target) = entered {
+            let (destination, ws, layout) = target;
             let raise = visible(self, window_store.read(), target);
             let directional =
                 self.workspaces[ws].layout_system.window_in_direction(layout, direction);
@@ -1827,10 +1835,7 @@ impl LayoutEngine {
     }
 
     pub(crate) fn finish_native_reconcile(&mut self, windows: Windows<'_>) {
-        let MemoryAnswer::Waited(workspaces) = self.native.step(MemoryEvent::ReconcileEnded) else {
-            unreachable!("the batch's end answers the workspaces that waited");
-        };
-        for workspace in workspaces {
+        for workspace in self.native.step(MemoryEvent::ReconcileEnded).waited() {
             self.restore_native_layout(windows, workspace, None);
         }
         // Forget windows that were closed, rekeyed or placed somewhere else since.
@@ -1972,24 +1977,20 @@ impl LayoutEngine {
         &mut self,
         window_store: &mut WindowsMut<'_>,
         wid: WindowId,
-        preserve_floating: bool,
+        removal: rift_core::event_routing::Removal,
     ) -> bool {
-        let removal = self.remove_window_layout_membership(window_store.read(), wid);
-
-        if preserve_floating {
-        } else {
-            self.floats.remove_floating(wid);
+        let projected = self.remove_window_layout_membership(window_store.read(), wid);
+        match removal {
+            rift_core::event_routing::Removal::KeepFloating => {}
+            rift_core::event_routing::Removal::Full => {
+                self.floats.remove_floating(wid);
+                self.workspaces.remove_window(window_store, wid);
+                self.floats.remove_window(wid);
+                self.forget_persisted_window(wid);
+            }
         }
-
-        if !preserve_floating {
-            self.workspaces.remove_window(window_store, wid);
-            self.floats.remove_window(wid);
-            self.forget_persisted_window(wid);
-        }
-
         self.floats.focus_left(wid);
-
-        removal.is_some()
+        projected.is_some()
     }
 
     fn remove_window_layout_membership(
@@ -1997,32 +1998,41 @@ impl LayoutEngine {
         window_store: Windows<'_>,
         wid: WindowId,
     ) -> Option<SpaceId> {
-        if let Some(assignment) = window_store.workspace_for_window(wid)
-            && let Some(space) = self.workspaces.reading(window_store).workspace_space(assignment)
-            && let Some(workspace) = self.workspaces.workspaces.get_mut(assignment)
-        {
-            let projected = workspace
-                .active_layout()
-                .is_some_and(|layout| workspace.layout_system.contains_window(layout, wid));
-            workspace.layout_system.update(WindowChange::Remove(wid));
-            if workspace.last_focused() == Some(wid) {
-                workspace.set_last_focused(None);
+        use rift_core::event_routing::{Assignment, MembershipRemoval};
+        let assignment = match window_store.workspace_for_window(wid).and_then(|workspace| {
+            Some((
+                workspace,
+                self.workspaces.reading(window_store).workspace_space(workspace)?,
+            ))
+        }) {
+            Some((workspace, space)) => Assignment::Known { workspace, space },
+            None => Assignment::Unknown,
+        };
+        match rift_core::event_routing::membership_removal(assignment) {
+            MembershipRemoval::FromItsTree { workspace, space } => {
+                let entry = &mut self.workspaces[workspace];
+                let projected = entry
+                    .active_layout()
+                    .is_some_and(|layout| entry.layout_system.contains_window(layout, wid));
+                entry.layout_system.update(WindowChange::Remove(wid));
+                if entry.last_focused() == Some(wid) {
+                    entry.set_last_focused(None);
+                }
+                (projected || self.is_floating_active(window_store, space, wid)).then_some(space)
             }
-            return (projected || self.is_floating_active(window_store, space, wid))
-                .then_some(space);
-        }
-        let active_space = self.space_with_window(window_store, wid);
-
-        // The store may already have dropped the record (for example after
-        // WindowDestroyed). Layout membership is only a projection, so scrub
-        // every tree when its authoritative assignment is unavailable.
-        for workspace in self.workspaces.workspaces.values_mut() {
-            workspace.layout_system.update(WindowChange::RemoveAndRebalance(wid));
-            if workspace.last_focused() == Some(wid) {
-                workspace.set_last_focused(None);
+            // The store may already have dropped the record (for example after WindowDestroyed).
+            // Layout membership is only a projection, so every tree is scrubbed.
+            MembershipRemoval::ScrubAll => {
+                let active_space = self.space_with_window(window_store, wid);
+                for workspace in self.workspaces.workspaces.values_mut() {
+                    workspace.layout_system.update(WindowChange::RemoveAndRebalance(wid));
+                    if workspace.last_focused() == Some(wid) {
+                        workspace.set_last_focused(None);
+                    }
+                }
+                active_space
             }
         }
-        active_space
     }
 
     /// What adding `wid`, observed on `space`, is decided from.
@@ -2710,13 +2720,14 @@ impl LayoutEngine {
                 }
             }
             LayoutEvent::AppClosed(pid) => {
-                let holding: Vec<_> = (self.native.snapshots())
+                // Each snapshot holding the app's windows, updated in the pass that finds it.
+                let edited: Vec<_> = (self.native.snapshots())
                     .filter(|(_, snapshot)| snapshot.windows().iter().any(|w| w.pid == pid))
-                    .map(|(workspace, _)| workspace)
+                    .map(|(workspace, snapshot)| {
+                        (workspace, snapshot.updated(WindowChange::CloseApp(pid)))
+                    })
                     .collect();
-                for workspace in holding {
-                    let snapshot =
-                        self.native.get(workspace).unwrap().updated(WindowChange::CloseApp(pid));
+                for (workspace, snapshot) in edited {
                     self.native.step(MemoryEvent::Edited { workspace, snapshot });
                 }
                 let changed =
@@ -2746,8 +2757,17 @@ impl LayoutEngine {
                     }
                 }
                 for (_, ws) in self.workspaces.workspaces.iter_mut() {
+                    use rift_core::event_routing::{FocusAfterQuit, FocusOwner};
                     ws.layout_system.update(WindowChange::CloseApp(pid));
-                    if ws.last_focused().is_some_and(|wid| wid.pid == pid) {
+                    // Each workspace's last focus, as the quit reads rift's own focus.
+                    let owner = match ws.last_focused() {
+                        Some(wid) if wid.pid == pid => FocusOwner::QuittingApp,
+                        Some(_) => FocusOwner::OtherApp,
+                        None => FocusOwner::NoFocus,
+                    };
+                    if Self::eventing(rift_core::event_routing::AppQuitAsk(owner))
+                        == FocusAfterQuit::Clear
+                    {
                         ws.set_last_focused(None);
                     }
                 }
@@ -2771,7 +2791,11 @@ impl LayoutEngine {
             LayoutEvent::WindowRemoved(wid) => {
                 self.forget_native_layout_for_window_id(wid);
                 return EventResponse {
-                    changed: self.remove_window_internal(window_store, wid, false),
+                    changed: self.remove_window_internal(
+                        window_store,
+                        wid,
+                        rift_core::event_routing::Removal::Full,
+                    ),
                     ..EventResponse::default()
                 };
             }
@@ -2783,7 +2807,11 @@ impl LayoutEngine {
             }
             LayoutEvent::WindowRemovedPreserveFloating(wid) => {
                 return EventResponse {
-                    changed: self.remove_window_internal(window_store, wid, true),
+                    changed: self.remove_window_internal(
+                        window_store,
+                        wid,
+                        rift_core::event_routing::Removal::KeepFloating,
+                    ),
                     ..EventResponse::default()
                 };
             }

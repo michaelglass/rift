@@ -309,6 +309,17 @@ pub enum Decided<W, Ws> {
     Waited(Vec<Ws>),
 }
 
+impl<W, Ws, S, L> MemoryAnswer<W, Ws, S, L> {
+    /// The workspaces a batch's end answers as having waited: none when the answer names none (a
+    /// Roc core's answer, through a twin, may differ from the Rust machine's `Waited`).
+    pub fn waited(self) -> Vec<Ws> {
+        match self {
+            MemoryAnswer::Waited(waited) => waited,
+            MemoryAnswer::Nothing | MemoryAnswer::Deferred | MemoryAnswer::Restore(_) => Vec::new(),
+        }
+    }
+}
+
 impl<W: Clone, Ws: Clone, S, L> MemoryAnswer<W, Ws, S, L> {
     pub fn decided(&self) -> Decided<W, Ws> {
         match self {

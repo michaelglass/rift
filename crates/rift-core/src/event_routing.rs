@@ -358,6 +358,46 @@ pub fn app_quit(focused: FocusOwner) -> FocusAfterQuit {
     }
 }
 
+/// How much a window's removal takes, by the event's kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    /// The window is gone: its layout membership, floating mark and frames, workspace assignment
+    /// and persisted identity.
+    Full,
+    /// Only its layout membership: its floating state stays (a floating window leaving a tree).
+    KeepFloating,
+}
+
+/// Where a removed window's workspace is, as its layout membership's removal reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Assignment<K, S> {
+    Known {
+        workspace: K,
+        space: S,
+    },
+    /// The store has dropped the record (after a window's destruction, say).
+    Unknown,
+}
+
+/// How a removed window leaves the layouts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MembershipRemoval<K, S> {
+    /// Out of its workspace's tree (that workspace's last focus cleared if it was this window).
+    FromItsTree { workspace: K, space: S },
+    /// Its assignment unknown, every tree is scrubbed and rebalanced (each last focus cleared if
+    /// it was this window): membership is only a projection.
+    ScrubAll,
+}
+
+pub fn membership_removal<K, S>(assignment: Assignment<K, S>) -> MembershipRemoval<K, S> {
+    match assignment {
+        Assignment::Known { workspace, space } => {
+            MembershipRemoval::FromItsTree { workspace, space }
+        }
+        Assignment::Unknown => MembershipRemoval::ScrubAll,
+    }
+}
+
 /// Which Space an added window takes, as a word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddedSpace {
@@ -758,5 +798,22 @@ mod tests {
         assert_eq!(app_quit(FocusOwner::QuittingApp), FocusAfterQuit::Clear);
         assert_eq!(app_quit(FocusOwner::OtherApp), FocusAfterQuit::Keep);
         assert_eq!(app_quit(FocusOwner::NoFocus), FocusAfterQuit::Keep);
+    }
+}
+
+#[cfg(test)]
+mod removal_tests {
+    use super::*;
+
+    #[test]
+    fn a_removal_with_no_known_workspace_scrubs_every_tree() {
+        assert_eq!(
+            membership_removal(Assignment::Known { workspace: 1u8, space: 'S' }),
+            MembershipRemoval::FromItsTree { workspace: 1, space: 'S' }
+        );
+        assert_eq!(
+            membership_removal(Assignment::<u8, char>::Unknown),
+            MembershipRemoval::ScrubAll
+        );
     }
 }

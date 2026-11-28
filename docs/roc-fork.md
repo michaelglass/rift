@@ -1829,12 +1829,39 @@ change flag, `is_window_floating`. Also noted: `observed_size` turns an absent m
 | `expect("a listed workspace has a Space")` | `navigate_to_workspace`, `begin_native_reconcile`, `note_eviction`, `handle_event_inner`, `handle_virtual_workspace_command` (2), `transfer_workspace` | 7 | follow-up: the listing's Space as a type |
 | `expect("a layout selects one of its own windows")` | `laid` | 1 | follow-up: `Laid` as a typed listing |
 | `expect("a movable window is assigned to a workspace")` | `handle_virtual_workspace_command` | 1 | follow-up (new): `can_move_assigned_window` could hand back the assignment |
-| `expect("a snapshot it named")`, `unwrap()` (AppClosed, no message) | `edit_native_snapshots`, `handle_event_inner` | 2 | follow-up (new): the native memory could hand back the snapshots it names; the bare `unwrap` at least gets its reason |
+| `expect("a snapshot it named")`, `unwrap()` (AppClosed, no message) | `edit_native_snapshots`, `handle_event_inner` | 2 | the `unwrap` **gone** in E1i-1 (the snapshots are updated in the pass that finds them); `edit_native_snapshots`' `expect` stays a follow-up |
 | `expect("a snapshot's system keeps one")` | `NativeSnapshot::updated` | 1 | permanent: a system restored from a snapshot snapshots again |
 | `expect("a laid-out workspace has a size")` | `restore_native_layout` | 1 | **gone**: unreachable (the layout state holds layout and size in one variant; only a laid-out workspace is restored into), now unrepresentable: `Current::Laid { candidates, at }` carries the size and the restore's `Plan` hands it back |
 | `unreachable!("routed above")`, three inner `unreachable!()` (resize, master, strip arms) | `handle_command` | 4 | follow-up (new): the arms could match their own variants once, leaving nothing to fall through |
-| `unreachable!` in `apply_focus_response`, `finish_native_reconcile` | | 2 | follow-up (new): each names a core answer its facts rule out; the answer types could rule it out instead |
+| `unreachable!` in `apply_focus_response`, `finish_native_reconcile` | | 2 | **gone** in E1i-1: `belonging_record`'s answer is only floating or tiled; the batch end reads `waited()` (the `unreachable!` could fire under `roc-core`) |
 | `debug_assert!("a layout holds no floating window")` | `switch_workspace_layout_mode` | 1 | permanent: the invariant the floating toggle's fix established, checked in tests and the fuzzer |
+
+**Fix (2026-11-28): a restore's size travels with its facts** (the audit's flagged `expect`).
+Unreachable: the layout state holds layout and size in one variant, and the native memory restores
+only into a laid-out workspace. Now unrepresentable: `Current::Laid { candidates, at }` carries the
+size, the restore's `Plan` hands it back, the engine reads both together
+(`WorkspaceLayoutState::laid`); the machine carries the token type, `NativeMemory<Ws, S, L = ()>`.
+Test: a restore keeps the size it is laid out at (its plant first survived). The twin's copy of
+the size is reached only when Roc's restore differs from Rust's, a test failure.
+
+**E1i-1 (2026-11-28): directional focus and removal's choices are core functions** (the audit's
+missed items 1, 2 and the quit's last focus).
+- `rift_core::focus`: `after_floating_cycle` → `FloatingFocus::{Cycled(w), Tiled { window, raise
+  }, Nowhere}`; `directional(landed, previous)` → `Directional::{Landed(w), Missed(Undo::{Reselect(w),
+  NothingSelected})}`; `neighbour(Neighbour::{NoDisplay, NoLayout, Layout(at)})` →
+  `NeighbourRoute::{Enter(at), GiveUp, Fallback}` (a display with no layout gives up without the
+  fallback, as upstream does); `belonging_record` → `Recorded::{Floating, Tiled}`, which
+  `focus_record` delegates to, so `apply_focus_response`'s `unreachable!` is gone.
+- `rift_core::event_routing`: `Removal::{Full, KeepFloating}` replaces `remove_window_internal`'s
+  `preserve_floating` bool (the event's kind says which); `membership_removal(Assignment::{Known,
+  Unknown})` → `MembershipRemoval::{FromItsTree, ScrubAll}`.
+- AppClosed: each workspace's last focus goes through the quit's decision (`AppQuitAsk`), and the
+  native snapshots are updated in the pass that finds them (the bare `unwrap` gone).
+- `finish_native_reconcile` reads `MemoryAnswer::waited()`: the `unreachable!` could fire under
+  `roc-core`, where a Roc batch-end answer other than `Waited` acts (policy (a)); now it restores
+  nothing, the difference reported by the twin.
+- Plants 8/8; two first survived (a preserve-floating removal keeping the mark, a quit leaving
+  another app's last focus), now pinned by engine tests.
 
 ### Follow-ups (named, not scheduled)
 
@@ -1855,7 +1882,7 @@ change flag, `is_window_floating`. Also noted: `observed_size` turns an absent m
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: the E1 audit's missed items, sized for the lead before any fix (E1 not done).
+- Next: E1i-2, directional focus and removal's choices decided in Roc.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

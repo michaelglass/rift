@@ -1264,3 +1264,44 @@ fn a_strip_command_acts_only_on_a_scrolling_layout() {
     );
     assert!(width_switch(&mut engine, &mut store));
 }
+
+/// A floating window leaving its tree (the preserve-floating removal) keeps its floating mark; a
+/// full removal takes it.
+#[test]
+fn a_preserve_floating_removal_keeps_the_floating_mark() {
+    let settings = VirtualWorkspaceSettings::default();
+    let space = SpaceId::new(909);
+    let (mut engine, mut store) = fresh(&settings, &[(space, "display")]);
+    let workspace = ws(&engine, store.view(), space, 0);
+    let window = win(9, 1);
+    open(&mut engine, &mut store.view_mut(), workspace, window);
+    engine.floats.add_floating(window);
+    let _ = engine.handle_event(
+        &mut store.view_mut(),
+        LayoutEvent::WindowRemovedPreserveFloating(window),
+    );
+    assert!(engine.floats.is_floating(window));
+    let _ = engine.handle_event(&mut store.view_mut(), LayoutEvent::WindowRemoved(window));
+    assert!(!engine.floats.is_floating(window));
+}
+
+/// An app's quit clears each workspace's last focus that was one of its windows, and leaves
+/// another app's alone.
+#[test]
+fn a_quit_clears_only_its_own_apps_last_focus() {
+    let settings = VirtualWorkspaceSettings::default();
+    let space = SpaceId::new(910);
+    let (mut engine, mut store) = fresh(&settings, &[(space, "display")]);
+    let (first, second) = (
+        ws(&engine, store.view(), space, 0),
+        ws(&engine, store.view(), space, 1),
+    );
+    let (quitting, staying) = (win(7, 1), win(8, 1));
+    open(&mut engine, &mut store.view_mut(), first, quitting);
+    open(&mut engine, &mut store.view_mut(), second, staying);
+    engine.workspaces[first].set_last_focused(Some(quitting));
+    engine.workspaces[second].set_last_focused(Some(staying));
+    let _ = engine.handle_event(&mut store.view_mut(), LayoutEvent::AppClosed(7));
+    assert_eq!(engine.workspaces[first].last_focused(), None);
+    assert_eq!(engine.workspaces[second].last_focused(), Some(staying));
+}
