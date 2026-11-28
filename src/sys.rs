@@ -47,6 +47,15 @@ pub fn main_thread() -> Option<objc2::MainThreadMarker> {
     marker
 }
 
+#[inline(always)]
+pub fn cg_ok(err: CGError) -> Result<(), CGError> {
+    if err == CGError::Success {
+        Ok(())
+    } else {
+        Err(err)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// A test that reaches AppKit off the main thread fails, not passes by skipping.
@@ -57,14 +66,5 @@ mod tests {
             off_main.is_err(),
             "off the main thread, main_thread() panics under test"
         );
-    }
-}
-
-#[inline(always)]
-pub fn cg_ok(err: CGError) -> Result<(), CGError> {
-    if err == CGError::Success {
-        Ok(())
-    } else {
-        Err(err)
     }
 }

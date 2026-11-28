@@ -96,7 +96,6 @@
 1	clippy::items_after_test_module	src/common/config/parse.rs	mod tests
 1	clippy::items_after_test_module	src/model/reactor.rs	mod tests
 1	clippy::items_after_test_module	src/sys/app.rs	mod native_identity_tests
-1	clippy::items_after_test_module	src/sys/window_server.rs	mod tests
 1	clippy::items_after_test_module	src/ui/menu_bar.rs	mod layout_library_tests
 1	clippy::iter_cloned_collect	src/actor/window_notify.rs	fn new
 1	clippy::large_enum_variant	src/actor/input.rs	enum Request

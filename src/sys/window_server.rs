@@ -432,6 +432,16 @@ pub fn window_parent(id: WindowServerId) -> Option<WindowServerId> {
     }
 }
 
+/// In tests, only what a test set (as `window_spaces`): a window on more than one Space. Asking
+/// the window server here reached real windows that share a fixture's id, and SkyLight's first
+/// use is not safe from parallel test threads (it aborted a run in the Objective-C runtime).
+#[cfg(test)]
+pub fn window_is_sticky(id: WindowServerId) -> bool {
+    TEST_WINDOW_SPACES_OVERRIDE.with(|spaces| spaces.borrow().get(&id.as_u32()).map_or(0, Vec::len))
+        > 1
+}
+
+#[cfg(not(test))]
 pub fn window_is_sticky(id: WindowServerId) -> bool {
     let cf_windows = cf_array_from_ids(&[id]);
     let space_list_ref = unsafe {
@@ -1200,4 +1210,22 @@ pub fn set_space_membership_query_failed(space: u64, failed: bool) {
             spaces.borrow_mut().remove(&space);
         }
     });
+}
+
+#[cfg(test)]
+mod sticky_tests {
+    use super::*;
+
+    /// In tests, a window is sticky only if the test put it on more than one Space.
+    #[test]
+    fn a_window_is_sticky_only_on_the_spaces_a_test_set() {
+        let id = WindowServerId::new(7_000_123);
+        assert!(!window_is_sticky(id));
+        set_window_spaces_override(id, Some(vec![1]));
+        assert!(!window_is_sticky(id));
+        set_window_spaces_override(id, Some(vec![1, 2]));
+        assert!(window_is_sticky(id));
+        set_window_spaces_override(id, None);
+        assert!(!window_is_sticky(id));
+    }
 }
