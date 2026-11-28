@@ -1648,12 +1648,9 @@ something; refusals named for what is wrong.
 `RouteQuestion`/`RouteChoice` behind one Roc entry (`roc_engine_route`,
 `roc/core/EngineRoutes.roc`); the engine's door is `LayoutEngine::routing`, in a new family
 `ROUTES` (reported at exit).
-- **Payloads never cross.** A route may carry a system the engine borrowed (the floating,
-  master-stack or scrolling one), which cannot be cloned, so the ask is consumed once for the Rust
-  answer, and only its word crosses: the word forms are the route types with `()` for every
-  payload (`Cycle<(), ()>`, `Focus<()>`, …), so one set of core functions decides both. The Rust
-  answer stands; Roc's word for it is compared (a different word, or one of another kind through
-  `of`, reported).
+- **Payloads never cross**: only words do, the route types with `()` for every payload
+  (`Cycle<(), ()>`, `Focus<()>`, …), so one set of core functions decides both cores (see the
+  follow-up below for how the payloads come back).
 - The cycle's next window is now positional (`next_in_cycle(len, focused, selected, forward)`,
   the engine reading where the focus and the selection sit), and the focus-floating target reads
   only whether there is a selection and how many windows were raised (`Target<W>` carries the
@@ -1663,6 +1660,17 @@ something; refusals named for what is wrong.
   engine's door, payloads put back.
 - Plants 15/15, among them a floating toggle answered as a resize (caught at the door) and the
   strip scroll's run misread in the boundary.
+- **Follow-up (the lead's ruling): the Roc word acts, payloads filled by move.** E1g-3a first let
+  Roc's word only be compared (shadow mode), against twin policy (a). Now the Rust core decides on
+  the payload-free form (`RouteAsk::word`: the core functions on `()` facts), the Roc core answers
+  a word, and `RouteAsk::fill` consumes the facts and moves their payloads (the focused window,
+  the `At`, the borrowed floating, master-stack or scrolling system) into the variant the word
+  names, the only place a payload is attached; the system lives in the ask once, so whichever
+  variant is chosen receives it, with no clone. `roc_path::filled`: a different word is counted,
+  reported, and, filled, acts; one of another kind, or one the facts cannot fill (an acting route
+  where no layout was found, a place past the cycle's windows), leaves the Rust answer, counted
+  too. In tests the agreed word must fill its own facts (as `decided` reads its answer back).
+  Plants 5/5, among them shadow mode restored at the door, and a refusal made unfillable.
 
 ### Follow-ups (named, not scheduled)
 

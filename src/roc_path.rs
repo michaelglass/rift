@@ -313,6 +313,65 @@ pub(crate) fn decided<
     )
 }
 
+/// A routing question decided by the Roc core (policy (a)), payloads attached by move: the Roc
+/// core's word, the facts' payloads moved into the variant it names, is what acts. A word other
+/// than the Rust core's is counted and reported; one of another kind, or one naming a variant whose
+/// payload the facts do not have, leaves the Rust answer, counted too.
+#[cfg(feature = "roc-core")]
+pub(crate) fn filled<A: rift_core::routing::RouteAsk>(
+    family: &Family,
+    what: &str,
+    ask: A,
+    roc: rift_core::routing::RouteChoice,
+) -> A::Answer {
+    filled_under(Report::Divergence, family, what, ask, roc)
+}
+
+#[cfg(feature = "roc-core")]
+fn filled_under<A: rift_core::routing::RouteAsk>(
+    report: Report,
+    family: &Family,
+    what: &str,
+    ask: A,
+    roc: rift_core::routing::RouteChoice,
+) -> A::Answer {
+    let rust = ask.word();
+    let word = A::of(roc);
+    if word == Some(rust) {
+        // In tests the word must fill its own facts: every ask's filling is held by the tests that
+        // reach it (it runs for real on every routed command).
+        #[cfg(test)]
+        return ask
+            .fill(rust)
+            .unwrap_or_else(|_| panic!("{what}: the word fills its own facts"));
+        #[cfg(not(test))]
+        return ask.fill(rust).unwrap_or_else(A::answer);
+    }
+    family.count();
+    match report {
+        Report::Divergence => diverged(what, &ask.question(), &A::choice(rust), &roc),
+        #[cfg(test)]
+        Report::Counted => {}
+    }
+    match word {
+        Some(word) => ask.fill(word).unwrap_or_else(|ask| {
+            tracing::warn!(
+                what,
+                "roc-divergence: the Roc word names a route the facts cannot fill; the Rust answer \
+                 stands"
+            );
+            ask.answer()
+        }),
+        None => {
+            tracing::warn!(
+                what,
+                "roc-divergence: the Roc answer is of another kind; the Rust answer stands"
+            );
+            ask.answer()
+        }
+    }
+}
+
 /// How [`decided_under`] reports a difference: as a divergence (a test failure, a warn in a
 /// running Rift), or only counted (the tests of the running Rift's path).
 #[cfg(feature = "roc-core")]
@@ -520,6 +579,58 @@ mod tests {
         assert_eq!(decide(Ok(1 << 40)), 1, "nothing to read back: the Rust answer");
         assert_eq!(family.divergences(), 2);
         assert_eq!(decide(Err(rift_core::plain::Unasked { fact: 0 })), 1);
+        assert_eq!(family.divergences(), 3);
+    }
+
+    /// A routing word is the Roc core's: a different one acts, its payload moved in (a refusal
+    /// where Rust acts is what happens), and is counted; one the facts cannot fill (an acting
+    /// route with no layout found), or one of another kind, leaves the Rust answer, counted too.
+    #[test]
+    fn a_routing_word_is_the_roc_cores_filled_with_the_facts_payloads() {
+        use rift_core::routing::{
+            Focus, Place, Placeless, Resize, ResizeAsk, RouteChoice, TiledRefusal,
+        };
+
+        use super::{Family, Report, filled_under};
+        let family = Family::new();
+        let ask = |place| ResizeAsk {
+            focus: Focus::Tiled(1u32),
+            place,
+        };
+        let route = |ask, roc| filled_under(Report::Counted, &family, "test", ask, roc);
+        // Rust acts; Roc refuses: the refusal acts.
+        let why = TiledRefusal::FocusIsFloating;
+        assert_eq!(
+            route(
+                ask(Place::Layout('L')),
+                RouteChoice::Resize(Resize::Refused(why))
+            ),
+            Resize::Refused(why)
+        );
+        assert_eq!(family.divergences(), 1);
+        // The same word: Roc's, filled, and nothing counted.
+        assert_eq!(
+            route(ask(Place::Layout('L')), RouteChoice::Resize(Resize::Resize(()))),
+            Resize::Resize('L')
+        );
+        assert_eq!(family.divergences(), 1);
+        // Rust refuses (no layout); Roc acts: no layout to move in, so the Rust answer stands.
+        assert_eq!(
+            route(
+                ask(Place::NoCommandSpace),
+                RouteChoice::Resize(Resize::Resize(()))
+            ),
+            Resize::Refused(TiledRefusal::Placeless(Placeless::NoCommandSpace))
+        );
+        assert_eq!(family.divergences(), 2);
+        // Another kind: the Rust answer stands.
+        assert_eq!(
+            route(
+                ask(Place::Layout('L')),
+                RouteChoice::Placed(rift_core::routing::Placed::Act(()))
+            ),
+            Resize::Resize('L')
+        );
         assert_eq!(family.divergences(), 3);
     }
 

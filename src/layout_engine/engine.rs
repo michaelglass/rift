@@ -380,29 +380,18 @@ impl LayoutEngine {
     }
 
     /// One of the engine's routing questions, answered in its own kind: the Rust core's answer,
-    /// its payloads (a window, the layout found, a system) its own, and under `roc-core` the Roc
-    /// core's word for it, which decides (a different word, or one of another kind, reported; the
-    /// Rust answer stands). Payloads never cross.
+    /// and under `roc-core` the Roc core's word, which decides: the facts' payloads (a window, the
+    /// layout found, a borrowed system) are moved into the variant it names. A different word is
+    /// reported; one of another kind, or one the facts cannot fill, leaves the Rust answer.
+    /// Payloads never cross.
     fn routing<A: rift_core::routing::RouteAsk>(ask: A) -> A::Answer {
         #[cfg(feature = "roc-core")]
-        let question = ask.question();
-        let rust = ask.answer();
-        #[cfg(feature = "roc-core")]
         {
-            let word = A::word(&rust);
-            let roc = rift_core_roc::routing::engine_route(question);
-            let _ = crate::roc_path::decided(
-                &crate::roc_path::ROUTES,
-                "engine_route",
-                &[],
-                &question,
-                word,
-                &A::choice(word),
-                Ok(roc),
-                A::of,
-            );
+            let roc = rift_core_roc::routing::engine_route(ask.question());
+            crate::roc_path::filled(&crate::roc_path::ROUTES, "engine_route", ask, roc)
         }
-        rust
+        #[cfg(not(feature = "roc-core"))]
+        ask.answer()
     }
 
     /// One of the engine's mode and restructuring choices, answered in its own kind: the Rust
