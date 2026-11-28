@@ -7,8 +7,9 @@ use std::collections::HashSet;
 use rift_core::floats::FullscreenKind;
 use rift_core::mode_switch::Mode;
 use rift_core::routing::{
-    CommandKind as K, CyclePlace, Focus, FullscreenFocus, ModePlace, Place, Placeless,
-    RouteQuestion as Q, SelectCommand, SpaceMode, Toward, choose_route,
+    Across, CommandKind as K, CyclePlace, Focus, Follow, FullscreenFocus, ModePlace, MoveFacts,
+    Naming, Place, Placeable, Placeless, Remaining, RouteQuestion as Q, SelectCommand, Shown,
+    SpaceMode, StepFacts, Toward, Which, choose_route,
 };
 
 /// xorshift64*: deterministic, no dependency.
@@ -110,12 +111,21 @@ impl Rng {
         }
     }
 
+    /// A target: none, the current workspace, or another.
+    fn which(&mut self) -> Option<Which> {
+        match self.below(4) {
+            0 => None,
+            1 => Some(Which::Current),
+            _ => Some(Which::Other),
+        }
+    }
+
     fn index(&mut self, len: usize) -> Option<usize> {
         (len > 0 && self.below(3) != 0).then(|| self.below(len as u64) as usize)
     }
 
     fn question(&mut self) -> Q {
-        match self.below(14) {
+        match self.below(18) {
             0 => Q::Forgets(KINDS[self.below(39) as usize]),
             1 => Q::Scroll(KINDS[self.below(39) as usize]),
             2 => Q::ToggleFloat(
@@ -179,6 +189,51 @@ impl Rng {
                     Toward::End
                 },
             },
+            14 => Q::Step(match self.below(4) {
+                0 => StepFacts::SpaceShowsNoWorkspace,
+                _ => StepFacts::From {
+                    current: Which::Current,
+                    target: self.which(),
+                },
+            }),
+            15 => Q::Named(if self.coin() {
+                Naming::Said(self.coin().then_some(()))
+            } else {
+                Naming::Shown(self.coin().then_some(()))
+            }),
+            16 => Q::Move(match self.below(5) {
+                0 => MoveFacts::NoMovableWindow,
+                1 => MoveFacts::WorkspaceOnNoSpace,
+                _ => MoveFacts::Resolved {
+                    window: (),
+                    from: Which::Current,
+                    on: (),
+                    to: self.which(),
+                },
+            }),
+            17 => Q::Moved {
+                follow: if self.coin() {
+                    Follow::Follow
+                } else {
+                    Follow::Stay
+                },
+                across: if self.coin() {
+                    Across::OtherSpace
+                } else {
+                    Across::SameSpace
+                },
+                placeable: if self.below(3) == 0 {
+                    Placeable::Unplaceable
+                } else {
+                    Placeable::Placeable
+                },
+                shown: match self.below(4) {
+                    0 => Shown::Target,
+                    1 => Shown::Source(Remaining::First(())),
+                    2 => Shown::Source(Remaining::Empty),
+                    _ => Shown::Neither,
+                },
+            },
             _ => Q::Boundary {
                 run: self.coin().then(|| self.below(400) as f64 / 400.0),
                 excess: self.below(400) as f64 / 400.0,
@@ -207,6 +262,10 @@ fn the_roc_core_routes_the_engines_commands_as_the_rust_core_does() {
     }
     // Every kind answered, and more than one answer for each kind with a choice.
     for kind in [
+        "Step",
+        "Named",
+        "Move",
+        "Moved",
         "Forgets",
         "Scroll",
         "ToggleFloat",

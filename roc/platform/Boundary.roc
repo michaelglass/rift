@@ -1158,8 +1158,53 @@ Boundary := [].{
 
 	BoundaryQuestion := { run : MaybeRun, excess : F64, threshold : F64 }
 
+
+	# The workspace commands' routing: workspaces cross as which they are, the current one or another.
+
+	WhichWire := [Current, Other]
+
+	MaybeWhich := [NoWhich, SomeWhich(WhichWire)]
+
+	StepFromWire := { current : WhichWire, target : MaybeWhich }
+
+	StepFactsWire := [SpaceShowsNoWorkspace, From(StepFromWire)]
+
+	StepWire := [Switch(WhichWire), Stay, SpaceShowsNoWorkspace]
+
+	NamingWire := [Said(Bool), Shown(Bool)]
+
+	NamedRefusalWire := [NoSuchWorkspace, SpaceShowsNoWorkspace]
+
+	NamedWire := [Workspace, Refused(NamedRefusalWire)]
+
+	MoveResolvedWire := { from : WhichWire, to : MaybeWhich }
+
+	MoveFactsWire := [NoMovableWindow, WorkspaceOnNoSpace, Resolved(MoveResolvedWire)]
+
+	MoveRelocateWire := { from : WhichWire, to : WhichWire }
+
+	MoveRefusalWire := [NoMovableWindow, WorkspaceOnNoSpace, NoSuchWorkspace, AlreadyThere]
+
+	RoutedMoveWire := [Relocate(MoveRelocateWire), Refused(MoveRefusalWire)]
+
+	FollowWire := [Follow, Stay]
+
+	SpacesWire := [OtherSpace, SameSpace]
+
+	PlaceableWire := [Placeable, Unplaceable]
+
+	RemainingWire := [First, Empty]
+
+	ShownWire := [Target, Source(RemainingWire), Neither]
+
+	WindowMovedQuestion := { follow : FollowWire, across : SpacesWire, placeable : PlaceableWire, shown : ShownWire }
+
+	FollowedWire := { across : SpacesWire, placeable : PlaceableWire }
+
+	MovedWire := [Followed(FollowedWire), Sent, Unplaceable, IntoShown, OutOfShown(RemainingWire), BetweenHidden]
+
 	## One of the engine's routing questions.
-	RouteQuestion := [Forgets(CommandKindWire), Scroll(CommandKindWire), ToggleFloat(ToggleFloatQuestion), Fullscreen(FullscreenRouteQuestion), FocusFloating(FocusPlaceQuestion), Cycle(CycleRouteQuestion), Select(SelectQuestion), Resize(FocusPlaceQuestion), ModeCommand(ModePlaceWire), Placed(PlaceWire), NextInCycle(NextInCycleQuestion), Target(FocusTargetQuestion), Spill(SpillQuestion), Boundary(BoundaryQuestion)]
+	RouteQuestion := [Forgets(CommandKindWire), Scroll(CommandKindWire), ToggleFloat(ToggleFloatQuestion), Fullscreen(FullscreenRouteQuestion), FocusFloating(FocusPlaceQuestion), Cycle(CycleRouteQuestion), Select(SelectQuestion), Resize(FocusPlaceQuestion), ModeCommand(ModePlaceWire), Placed(PlaceWire), NextInCycle(NextInCycleQuestion), Target(FocusTargetQuestion), Spill(SpillQuestion), Boundary(BoundaryQuestion), Step(StepFactsWire), Named(NamingWire), Move(MoveFactsWire), Moved(WindowMovedQuestion)]
 
 	ForgetWire := [Workspace, Keep]
 
@@ -1198,7 +1243,7 @@ Boundary := [].{
 	BoundaryWire := [Hit, Running(F64)]
 
 	## A routing answer.
-	RouteChoice := [Forgets(ForgetWire), Scroll(ScrollWire), ToggleFloat(ToggleFloatWire), Fullscreen(FullscreenWire), FocusFloating(FocusFloatingWire), Cycle(CycleWire), Select(SelectWire), Resize(ResizeWire), ModeCommand(ModeCommandWire), Placed(PlacedWire), NextInCycle(MaybeIndex), Target(TargetWire), Spill(SpillWire), Boundary(BoundaryWire)]
+	RouteChoice := [Forgets(ForgetWire), Scroll(ScrollWire), ToggleFloat(ToggleFloatWire), Fullscreen(FullscreenWire), FocusFloating(FocusFloatingWire), Cycle(CycleWire), Select(SelectWire), Resize(ResizeWire), ModeCommand(ModeCommandWire), Placed(PlacedWire), NextInCycle(MaybeIndex), Target(TargetWire), Spill(SpillWire), Boundary(BoundaryWire), Step(StepWire), Named(NamedWire), Move(RoutedMoveWire), Moved(MovedWire)]
 
 	# The layout engine's remaining placement choices (`rift_core::placement::choose_place`):
 	# windows and workspaces are one word each; the layout and a rule's placement and resize are

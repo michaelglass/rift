@@ -634,6 +634,54 @@ mod tests {
         assert_eq!(family.divergences(), 3);
     }
 
+    /// The workspace commands' words are the Roc core's too: a stay where Rust switches is what
+    /// happens, counted; a relocation onto the window's own workspace names workspaces the facts
+    /// do not hold apart, so the Rust refusal stands, counted.
+    #[test]
+    fn a_workspace_routing_word_is_the_roc_cores() {
+        use rift_core::routing::{
+            Move, MoveAsk, MoveFacts, MoveRefusal, RouteChoice, Step, StepAsk, StepFacts, Which,
+        };
+
+        use super::{Family, Report, filled_under};
+        let family = Family::new();
+        let step = StepAsk(StepFacts::From { current: 1u8, target: Some(2) });
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                step,
+                RouteChoice::Step(Step::Stay)
+            ),
+            Step::Stay
+        );
+        assert_eq!(family.divergences(), 1);
+        let there = MoveAsk(MoveFacts::Resolved {
+            window: 'w',
+            from: 1u8,
+            on: 'S',
+            to: Some(1),
+        });
+        let relocate = Move::Relocate {
+            window: (),
+            from: Which::Current,
+            on: (),
+            to: Which::Other,
+        };
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                there,
+                RouteChoice::Move(relocate)
+            ),
+            Move::Refused(MoveRefusal::AlreadyThere)
+        );
+        assert_eq!(family.divergences(), 2);
+    }
+
     use rift_core::focus::plain::Desktop;
     use rift_core::lifecycle::WorkspaceMode;
     use rift_core::plain::Fact;

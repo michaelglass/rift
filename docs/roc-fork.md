@@ -1672,6 +1672,24 @@ something; refusals named for what is wrong.
   too. In tests the agreed word must fill its own facts (as `decided` reads its answer back).
   Plants 5/5, among them shadow mode restored at the door, and a refusal made unfillable.
 
+**E1g-3b (2026-11-28): the workspace commands' routes decide in Roc.** `StepAsk`, `NamedAsk`,
+`MoveAsk` and `MovedAsk` join `RouteAsk` and the routing wire, through the same door and policy
+(a): the Roc word acts, the facts' payloads (the workspaces, the window, the Space the window
+leaves) filled by move.
+- **Workspaces cross as which they are** (the lead's note): `Which::{Current, Other}`, never as
+  numbers. A step's facts are `StepFacts<Which>` (the current workspace, the target current or
+  other), a move's `MoveFacts<(), Which, ()>`; the same generic core functions decide on them.
+  Filling a `Switch(Other)` moves the target in, a `Relocate { from: Current, to: Other }` the
+  window, both workspaces and the Space; a relocation paired otherwise names workspaces the facts
+  do not hold apart, so the Rust answer stands.
+- Differential extended to the four kinds (20 000 questions, 48 answer shapes). Tests: every kind
+  through the engine's door; a stay where Rust switches is what happens, counted, and a relocation
+  onto the window's own workspace leaves the Rust refusal.
+- Plants 10/10 (one first written to use a moved value, rewritten).
+
+With E1g-3b, E1g is done, and with it E1: every function left in `engine.rs`'s E1-0 inventory
+that decided now asks a core, the Roc core deciding.
+
 ### Follow-ups (named, not scheduled)
 
 - **The listing's Space as a type, not a convention.** Several engine paths
@@ -1691,7 +1709,7 @@ something; refusals named for what is wrong.
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1g-3b, the workspace commands' routes and the move plan decided in Roc.
+- Next: E1 is done; the lead names what follows.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

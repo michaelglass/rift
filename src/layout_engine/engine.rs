@@ -3824,7 +3824,7 @@ impl LayoutEngine {
                             }
                         }
                     };
-                match rift_core::routing::step(facts) {
+                match Self::routing(rift_core::routing::StepAsk(facts)) {
                     // Global targets on another display are shown there and focus follows.
                     Step::Switch(target) => {
                         self.switch_to_workspace_id(window_store, context, target, None)
@@ -3839,7 +3839,7 @@ impl LayoutEngine {
                     .reading(window_store.read())
                     .resolve_workspace(context, &WorkspaceSelector::Index(*workspace_index))
                     .map(|target| target.id);
-                match rift_core::routing::named(Naming::Said(said)) {
+                match Self::routing(rift_core::routing::NamedAsk(Naming::Said(said))) {
                     Named::Workspace(target) => {
                         self.switch_to_workspace_id(window_store, context, target, None)
                     }
@@ -3911,7 +3911,7 @@ impl LayoutEngine {
                     from: current_workspace_id,
                     on: op_space,
                     to: target_workspace_id,
-                } = rift_core::routing::window_move(facts)
+                } = Self::routing(rift_core::routing::MoveAsk(facts))
                 else {
                     return EventResponse::default();
                 };
@@ -3965,7 +3965,12 @@ impl LayoutEngine {
                     layout_space: Some(op_space),
                     ..EventResponse::default()
                 };
-                match rift_core::routing::moved(follow, across, placeable, shown) {
+                match Self::routing(rift_core::routing::MovedAsk {
+                    follow,
+                    across,
+                    placeable,
+                    shown,
+                }) {
                     Moved::Followed { across, placeable } => {
                         let mut response = self.activate_workspace(
                             window_store,
@@ -4055,7 +4060,9 @@ impl LayoutEngine {
                         self.workspaces.reading(window_store.read()).active_workspace(space),
                     ),
                 };
-                let Named::Workspace(workspace_id) = rift_core::routing::named(naming) else {
+                let Named::Workspace(workspace_id) =
+                    Self::routing(rift_core::routing::NamedAsk(naming))
+                else {
                     return EventResponse::default();
                 };
                 let space = self
@@ -5679,6 +5686,62 @@ mod tests {
                 threshold: 1.0
             }),
             Boundary::Hit
+        );
+        // The workspace commands: the workspaces, the window and the Space put back.
+        let (here, there) = (10u8, 20u8);
+        assert_eq!(
+            LayoutEngine::routing(StepAsk(StepFacts::From {
+                current: here,
+                target: Some(there)
+            })),
+            Step::Switch(there)
+        );
+        assert_eq!(
+            LayoutEngine::routing(StepAsk(StepFacts::From {
+                current: here,
+                target: Some(here)
+            })),
+            Step::Stay
+        );
+        assert_eq!(
+            LayoutEngine::routing(NamedAsk(Naming::Shown(Some(there)))),
+            Named::Workspace(there)
+        );
+        assert_eq!(
+            LayoutEngine::routing(NamedAsk(Naming::<u8>::Said(None))),
+            Named::Refused(NamedRefusal::NoSuchWorkspace)
+        );
+        assert_eq!(
+            LayoutEngine::routing(MoveAsk(MoveFacts::Resolved {
+                window: w,
+                from: here,
+                on: 'S',
+                to: Some(there),
+            })),
+            Move::Relocate {
+                window: w,
+                from: here,
+                on: 'S',
+                to: there
+            }
+        );
+        assert_eq!(
+            LayoutEngine::routing(MoveAsk(MoveFacts::Resolved {
+                window: w,
+                from: here,
+                on: 'S',
+                to: Some(here),
+            })),
+            Move::Refused(MoveRefusal::AlreadyThere)
+        );
+        assert_eq!(
+            LayoutEngine::routing(MovedAsk {
+                follow: Follow::Stay,
+                across: Across::SameSpace,
+                placeable: Placeable::Placeable,
+                shown: Shown::Source(Remaining::First(w)),
+            }),
+            Moved::OutOfShown(Remaining::First(w))
         );
     }
 

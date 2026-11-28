@@ -526,6 +526,18 @@ pub enum RouteQuestion {
         excess: f64,
         threshold: f64,
     },
+    /// A workspace step, its workspaces as words: the current one, the target current or other.
+    Step(StepFacts<Which>),
+    Named(Naming<()>),
+    /// A window move, its workspaces as words: the window's current one, the target current or
+    /// other.
+    Move(MoveFacts<(), Which, ()>),
+    Moved {
+        follow: Follow,
+        across: Across,
+        placeable: Placeable,
+        shown: Shown<()>,
+    },
 }
 
 /// A routing answer, as words.
@@ -545,6 +557,10 @@ pub enum RouteChoice {
     Target(Target<()>),
     Spill(Spill),
     Boundary(Boundary),
+    Step(Step<Which>),
+    Named(Named<()>),
+    Move(Move<(), Which, ()>),
+    Moved(Moved<()>),
 }
 
 /// The answer to `question`, from the functions above (on words: `()` for every payload).
@@ -576,6 +592,15 @@ pub fn choose_route(question: RouteQuestion) -> RouteChoice {
         Q::Boundary { run, excess, threshold } => {
             RouteChoice::Boundary(boundary(run, excess, threshold))
         }
+        Q::Step(facts) => RouteChoice::Step(step(facts)),
+        Q::Named(naming) => RouteChoice::Named(named(naming)),
+        Q::Move(facts) => RouteChoice::Move(window_move(facts)),
+        Q::Moved {
+            follow,
+            across,
+            placeable,
+            shown,
+        } => RouteChoice::Moved(moved(follow, across, placeable, shown)),
     }
 }
 
@@ -1250,6 +1275,215 @@ pub fn moved<W>(follow: Follow, across: Across, placeable: Placeable, shown: Sho
         }
         (Follow::Stay, Across::SameSpace, Placeable::Placeable, Shown::Neither) => {
             Moved::BetweenHidden
+        }
+    }
+}
+
+/// A workspace as a word: the current one (the command's Space's, or the moving window's), or
+/// another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Which {
+    Current,
+    Other,
+}
+
+/// `other` beside `current`.
+fn which<K: PartialEq>(current: &K, other: &K) -> Which {
+    if other == current {
+        Which::Current
+    } else {
+        Which::Other
+    }
+}
+
+pub struct StepAsk<K>(pub StepFacts<K>);
+
+impl<K> StepAsk<K> {
+    fn labelled(&self) -> StepFacts<Which>
+    where K: PartialEq {
+        match &self.0 {
+            StepFacts::SpaceShowsNoWorkspace => StepFacts::SpaceShowsNoWorkspace,
+            StepFacts::From { current, target } => StepFacts::From {
+                current: Which::Current,
+                target: target.as_ref().map(|target| which(current, target)),
+            },
+        }
+    }
+}
+
+impl<K: PartialEq> RouteAsk for StepAsk<K> {
+    type Answer = Step<K>;
+    type Word = Step<Which>;
+
+    route_word!(Step, Step<Which>);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::Step(self.labelled()) }
+
+    fn word(&self) -> Step<Which> { step(self.labelled()) }
+
+    fn answer(self) -> Step<K> { step(self.0) }
+
+    /// A switch to `Current` is to the current workspace, to `Other` the target.
+    fn fill(self, word: Step<Which>) -> Result<Step<K>, Self> {
+        match (word, self.0) {
+            (Step::Stay, _) => Ok(Step::Stay),
+            (Step::Refused(why), _) => Ok(Step::Refused(why)),
+            (Step::Switch(Which::Current), StepFacts::From { current, .. }) => {
+                Ok(Step::Switch(current))
+            }
+            (Step::Switch(Which::Other), StepFacts::From { current, target: Some(target) })
+                if target != current =>
+            {
+                Ok(Step::Switch(target))
+            }
+            (_, facts) => Err(Self(facts)),
+        }
+    }
+}
+
+pub struct NamedAsk<K>(pub Naming<K>);
+
+impl<K> NamedAsk<K> {
+    fn unit(&self) -> Naming<()> {
+        match &self.0 {
+            Naming::Said(k) => Naming::Said(k.as_ref().map(|_| ())),
+            Naming::Shown(k) => Naming::Shown(k.as_ref().map(|_| ())),
+        }
+    }
+}
+
+impl<K> RouteAsk for NamedAsk<K> {
+    type Answer = Named<K>;
+    type Word = Named<()>;
+
+    route_word!(Named, Named<()>);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::Named(self.unit()) }
+
+    fn word(&self) -> Named<()> { named(self.unit()) }
+
+    fn answer(self) -> Named<K> { named(self.0) }
+
+    fn fill(self, word: Named<()>) -> Result<Named<K>, Self> {
+        match (word, self.0) {
+            (Named::Refused(why), _) => Ok(Named::Refused(why)),
+            (Named::Workspace(()), Naming::Said(Some(k)) | Naming::Shown(Some(k))) => {
+                Ok(Named::Workspace(k))
+            }
+            (_, naming) => Err(Self(naming)),
+        }
+    }
+}
+
+pub struct MoveAsk<W, K, S>(pub MoveFacts<W, K, S>);
+
+impl<W, K: PartialEq, S> MoveAsk<W, K, S> {
+    fn labelled(&self) -> MoveFacts<(), Which, ()> {
+        match &self.0 {
+            MoveFacts::NoMovableWindow => MoveFacts::NoMovableWindow,
+            MoveFacts::WorkspaceOnNoSpace => MoveFacts::WorkspaceOnNoSpace,
+            MoveFacts::Resolved { from, to, .. } => MoveFacts::Resolved {
+                window: (),
+                from: Which::Current,
+                on: (),
+                to: to.as_ref().map(|to| which(from, to)),
+            },
+        }
+    }
+}
+
+impl<W, K: PartialEq, S> RouteAsk for MoveAsk<W, K, S> {
+    type Answer = Move<W, K, S>;
+    type Word = Move<(), Which, ()>;
+
+    route_word!(Move, Move<(), Which, ()>);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::Move(self.labelled()) }
+
+    fn word(&self) -> Move<(), Which, ()> { window_move(self.labelled()) }
+
+    fn answer(self) -> Move<W, K, S> { window_move(self.0) }
+
+    /// A relocation from `Current` to `Other`: from the window's workspace to the target. Any other
+    /// pairing names workspaces the facts do not hold apart.
+    fn fill(self, word: Move<(), Which, ()>) -> Result<Move<W, K, S>, Self> {
+        match (word, self.0) {
+            (Move::Refused(why), _) => Ok(Move::Refused(why)),
+            (
+                Move::Relocate {
+                    from: Which::Current,
+                    to: Which::Other,
+                    ..
+                },
+                MoveFacts::Resolved { window, from, on, to: Some(to) },
+            ) if to != from => Ok(Move::Relocate { window, from, on, to }),
+            (_, facts) => Err(Self(facts)),
+        }
+    }
+}
+
+pub struct MovedAsk<W> {
+    pub follow: Follow,
+    pub across: Across,
+    pub placeable: Placeable,
+    pub shown: Shown<W>,
+}
+
+impl<W> MovedAsk<W> {
+    fn unit_shown(&self) -> Shown<()> {
+        match &self.shown {
+            Shown::Target => Shown::Target,
+            Shown::Source(Remaining::First(_)) => Shown::Source(Remaining::First(())),
+            Shown::Source(Remaining::Empty) => Shown::Source(Remaining::Empty),
+            Shown::Neither => Shown::Neither,
+        }
+    }
+}
+
+impl<W> RouteAsk for MovedAsk<W> {
+    type Answer = Moved<W>;
+    type Word = Moved<()>;
+
+    route_word!(Moved, Moved<()>);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::Moved {
+            follow: self.follow,
+            across: self.across,
+            placeable: self.placeable,
+            shown: self.unit_shown(),
+        }
+    }
+
+    fn word(&self) -> Moved<()> {
+        moved(self.follow, self.across, self.placeable, self.unit_shown())
+    }
+
+    fn answer(self) -> Moved<W> { moved(self.follow, self.across, self.placeable, self.shown) }
+
+    fn fill(self, word: Moved<()>) -> Result<Moved<W>, Self> {
+        let Self {
+            follow,
+            across,
+            placeable,
+            shown,
+        } = self;
+        match (word, shown) {
+            (Moved::Followed { across, placeable }, _) => Ok(Moved::Followed { across, placeable }),
+            (Moved::Sent, _) => Ok(Moved::Sent),
+            (Moved::Unplaceable, _) => Ok(Moved::Unplaceable),
+            (Moved::IntoShown, _) => Ok(Moved::IntoShown),
+            (Moved::BetweenHidden, _) => Ok(Moved::BetweenHidden),
+            (Moved::OutOfShown(Remaining::Empty), _) => Ok(Moved::OutOfShown(Remaining::Empty)),
+            (Moved::OutOfShown(Remaining::First(())), Shown::Source(Remaining::First(w))) => {
+                Ok(Moved::OutOfShown(Remaining::First(w)))
+            }
+            (_, shown) => Err(Self {
+                follow,
+                across,
+                placeable,
+                shown,
+            }),
         }
     }
 }

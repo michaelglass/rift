@@ -2,7 +2,7 @@
 ## from facts with every payload left behind (the engine puts back the window, the layout found
 ## or the system a route acts on).
 
-import pf.Boundary exposing [RouteQuestion, RouteChoice, CommandKindWire, ForgetWire, PlaceWire, PlacelessWire, FocusWire, MaybeIndex, MaybeMode, SpillWire, BoundaryWire, MaybeRun, FloatFullscreen, SpillTowardWire]
+import pf.Boundary exposing [RouteQuestion, RouteChoice, CommandKindWire, ForgetWire, PlaceWire, PlacelessWire, FocusWire, MaybeIndex, MaybeMode, SpillWire, BoundaryWire, MaybeRun, FloatFullscreen, SpillTowardWire, WhichWire]
 
 EngineRoutes := [].{
 
@@ -93,6 +93,64 @@ EngineRoutes := [].{
 				if q.selection Target(Selection) else if q.raised > 0 Target(LastRaised) else Target(Nothing)
 			Spill(q) => Spill(spill(q.moved, q.next, q.toward))
 			Boundary(q) => Boundary(boundary(q.run, q.excess, q.threshold))
+			Step(facts) =>
+				match facts {
+					SpaceShowsNoWorkspace => Step(SpaceShowsNoWorkspace)
+					From(from) =>
+						match from.target {
+							SomeWhich(target) => if same_which(target, from.current) Step(Stay) else Step(Switch(target))
+							NoWhich => Step(Stay)
+						}
+				}
+			Named(naming) =>
+				match naming {
+					Said(found) => if found Named(Workspace) else Named(Refused(NoSuchWorkspace))
+					Shown(found) => if found Named(Workspace) else Named(Refused(SpaceShowsNoWorkspace))
+				}
+			Move(facts) =>
+				match facts {
+					NoMovableWindow => Move(Refused(NoMovableWindow))
+					WorkspaceOnNoSpace => Move(Refused(WorkspaceOnNoSpace))
+					Resolved(resolved) =>
+						match resolved.to {
+							NoWhich => Move(Refused(NoSuchWorkspace))
+							SomeWhich(to) =>
+								if same_which(to, resolved.from) Move(Refused(AlreadyThere)) else Move(Relocate({ from: resolved.from, to }))
+						}
+				}
+			Moved(q) =>
+				match q.follow {
+					Follow => Moved(Followed({ across: q.across, placeable: q.placeable }))
+					Stay =>
+						match q.across {
+							OtherSpace => Moved(Sent)
+							SameSpace =>
+								match q.placeable {
+									Unplaceable => Moved(Unplaceable)
+									Placeable =>
+										match q.shown {
+											Target => Moved(IntoShown)
+											Source(remaining) => Moved(OutOfShown(remaining))
+											Neither => Moved(BetweenHidden)
+										}
+								}
+						}
+				}
+		}
+
+	same_which : WhichWire, WhichWire -> Bool
+	same_which = |a, b|
+		match a {
+			Current =>
+				match b {
+					Current => True
+					Other => False
+				}
+			Other =>
+				match b {
+					Current => False
+					Other => True
+				}
 		}
 
 	## What is missing for a command that needs a layout (`Ok`), or that one was found.

@@ -4702,6 +4702,78 @@ fn maybe_index(index: Option<usize>) -> abi::BoundaryMaybeIndex {
     }
 }
 
+fn which_wire(which: rift_core::routing::Which) -> abi::BoundaryWhichWire {
+    match which {
+        rift_core::routing::Which::Current => abi::BoundaryWhichWire::Current,
+        rift_core::routing::Which::Other => abi::BoundaryWhichWire::Other,
+    }
+}
+
+fn from_which_wire(which: abi::BoundaryWhichWire) -> rift_core::routing::Which {
+    match which {
+        abi::BoundaryWhichWire::Current => rift_core::routing::Which::Current,
+        abi::BoundaryWhichWire::Other => rift_core::routing::Which::Other,
+    }
+}
+
+fn maybe_which(which: Option<rift_core::routing::Which>) -> abi::BoundaryMaybeWhich {
+    use abi::BoundaryMaybeWhichTag as Tag;
+    match which {
+        Some(which) => union!(
+            BoundaryMaybeWhich,
+            BoundaryMaybeWhichPayload.some_which(which_wire(which)),
+            Tag::SomeWhich
+        ),
+        None => union!(
+            BoundaryMaybeWhich,
+            BoundaryMaybeWhichPayload.no_which,
+            Tag::NoWhich
+        ),
+    }
+}
+
+fn spaces_wire(across: rift_core::routing::Across) -> abi::BoundarySpacesWire {
+    match across {
+        rift_core::routing::Across::OtherSpace => abi::BoundarySpacesWire::OtherSpace,
+        rift_core::routing::Across::SameSpace => abi::BoundarySpacesWire::SameSpace,
+    }
+}
+
+fn from_spaces_wire(across: abi::BoundarySpacesWire) -> rift_core::routing::Across {
+    match across {
+        abi::BoundarySpacesWire::OtherSpace => rift_core::routing::Across::OtherSpace,
+        abi::BoundarySpacesWire::SameSpace => rift_core::routing::Across::SameSpace,
+    }
+}
+
+fn placeable_wire(placeable: rift_core::routing::Placeable) -> abi::BoundaryPlaceableWire {
+    match placeable {
+        rift_core::routing::Placeable::Placeable => abi::BoundaryPlaceableWire::Placeable,
+        rift_core::routing::Placeable::Unplaceable => abi::BoundaryPlaceableWire::Unplaceable,
+    }
+}
+
+fn from_placeable_wire(placeable: abi::BoundaryPlaceableWire) -> rift_core::routing::Placeable {
+    match placeable {
+        abi::BoundaryPlaceableWire::Placeable => rift_core::routing::Placeable::Placeable,
+        abi::BoundaryPlaceableWire::Unplaceable => rift_core::routing::Placeable::Unplaceable,
+    }
+}
+
+fn remaining_wire(remaining: rift_core::routing::Remaining<()>) -> abi::BoundaryRemainingWire {
+    match remaining {
+        rift_core::routing::Remaining::First(()) => abi::BoundaryRemainingWire::First,
+        rift_core::routing::Remaining::Empty => abi::BoundaryRemainingWire::Empty,
+    }
+}
+
+fn from_remaining_wire(remaining: abi::BoundaryRemainingWire) -> rift_core::routing::Remaining<()> {
+    match remaining {
+        abi::BoundaryRemainingWire::First => rift_core::routing::Remaining::First(()),
+        abi::BoundaryRemainingWire::Empty => rift_core::routing::Remaining::Empty,
+    }
+}
+
 pub(crate) fn engine_route_question(
     question: rift_core::routing::RouteQuestion,
 ) -> abi::BoundaryRouteQuestion {
@@ -4927,6 +4999,115 @@ pub(crate) fn engine_route_question(
                 Tag::Boundary
             )
         }
+        Q::Step(facts) => {
+            use abi::BoundaryStepFactsWireTag as K;
+            use rift_core::routing::StepFacts;
+            let facts = match facts {
+                StepFacts::SpaceShowsNoWorkspace => union!(
+                    BoundaryStepFactsWire,
+                    BoundaryStepFactsWirePayload.space_shows_no_workspace,
+                    K::SpaceShowsNoWorkspace
+                ),
+                StepFacts::From { current, target } => union!(
+                    BoundaryStepFactsWire,
+                    BoundaryStepFactsWirePayload.from(abi::BoundaryStepFromWire {
+                        current: which_wire(current),
+                        target: maybe_which(target),
+                    }),
+                    K::From
+                ),
+            };
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.step(facts),
+                Tag::Step
+            )
+        }
+        Q::Named(naming) => {
+            use abi::BoundaryNamingWireTag as K;
+            use rift_core::routing::Naming;
+            let naming = match naming {
+                Naming::Said(found) => union!(
+                    BoundaryNamingWire,
+                    BoundaryNamingWirePayload.said(found.is_some()),
+                    K::Said
+                ),
+                Naming::Shown(found) => union!(
+                    BoundaryNamingWire,
+                    BoundaryNamingWirePayload.shown(found.is_some()),
+                    K::Shown
+                ),
+            };
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.named(naming),
+                Tag::Named
+            )
+        }
+        Q::Move(facts) => {
+            use abi::BoundaryMoveFactsWireTag as K;
+            use rift_core::routing::MoveFacts;
+            let facts = match facts {
+                MoveFacts::NoMovableWindow => union!(
+                    BoundaryMoveFactsWire,
+                    BoundaryMoveFactsWirePayload.no_movable_window,
+                    K::NoMovableWindow
+                ),
+                MoveFacts::WorkspaceOnNoSpace => union!(
+                    BoundaryMoveFactsWire,
+                    BoundaryMoveFactsWirePayload.workspace_on_no_space,
+                    K::WorkspaceOnNoSpace
+                ),
+                MoveFacts::Resolved { from, to, .. } => union!(
+                    BoundaryMoveFactsWire,
+                    BoundaryMoveFactsWirePayload.resolved(abi::BoundaryMoveResolvedWire {
+                        from: which_wire(from),
+                        to: maybe_which(to),
+                    }),
+                    K::Resolved
+                ),
+            };
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.r#move(facts),
+                Tag::Move
+            )
+        }
+        Q::Moved {
+            follow,
+            across,
+            placeable,
+            shown,
+        } => {
+            use abi::BoundaryShownWireTag as K;
+            use rift_core::routing::{Follow, Shown};
+            let shown = match shown {
+                Shown::Target => {
+                    union!(BoundaryShownWire, BoundaryShownWirePayload.target, K::Target)
+                }
+                Shown::Source(remaining) => union!(
+                    BoundaryShownWire,
+                    BoundaryShownWirePayload.source(remaining_wire(remaining)),
+                    K::Source
+                ),
+                Shown::Neither => {
+                    union!(BoundaryShownWire, BoundaryShownWirePayload.neither, K::Neither)
+                }
+            };
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.moved(abi::BoundaryWindowMovedQuestion {
+                    follow: match follow {
+                        Follow::Follow => abi::BoundaryFollowWire::Follow,
+                        Follow::Stay => abi::BoundaryFollowWire::Stay,
+                    },
+                    across: spaces_wire(across),
+                    placeable: placeable_wire(placeable),
+                    shown,
+                }),
+                Tag::Moved
+            )
+        }
     }
 }
 
@@ -5095,6 +5276,85 @@ pub(crate) fn engine_route_choice(
                     abi::BoundaryBoundaryWireTag::Running => {
                         Boundary::Running(*w.borrow_payload_running_unchecked())
                     }
+                })
+            }
+            Tag::Step => {
+                use rift_core::routing::{Step, StepRefusal};
+                let w = *choice.borrow_payload_step_unchecked();
+                C::Step(match w.tag {
+                    abi::BoundaryStepWireTag::Switch => {
+                        Step::Switch(from_which_wire(*w.borrow_payload_switch_unchecked()))
+                    }
+                    abi::BoundaryStepWireTag::Stay => Step::Stay,
+                    abi::BoundaryStepWireTag::SpaceShowsNoWorkspace => {
+                        Step::Refused(StepRefusal::SpaceShowsNoWorkspace)
+                    }
+                })
+            }
+            Tag::Named => {
+                use rift_core::routing::{Named, NamedRefusal};
+                let w = *choice.borrow_payload_named_unchecked();
+                C::Named(match w.tag {
+                    abi::BoundaryNamedWireTag::Workspace => Named::Workspace(()),
+                    abi::BoundaryNamedWireTag::Refused => {
+                        Named::Refused(match *w.borrow_payload_refused_unchecked() {
+                            abi::BoundaryNamedRefusalWire::NoSuchWorkspace => {
+                                NamedRefusal::NoSuchWorkspace
+                            }
+                            abi::BoundaryNamedRefusalWire::SpaceShowsNoWorkspace => {
+                                NamedRefusal::SpaceShowsNoWorkspace
+                            }
+                        })
+                    }
+                })
+            }
+            Tag::Move => {
+                use rift_core::routing::{Move, MoveRefusal};
+                let w = *choice.borrow_payload_move_unchecked();
+                C::Move(match w.tag {
+                    abi::BoundaryRoutedMoveWireTag::Relocate => {
+                        let r = *w.borrow_payload_relocate_unchecked();
+                        Move::Relocate {
+                            window: (),
+                            from: from_which_wire(r.from),
+                            on: (),
+                            to: from_which_wire(r.to),
+                        }
+                    }
+                    abi::BoundaryRoutedMoveWireTag::Refused => {
+                        Move::Refused(match *w.borrow_payload_refused_unchecked() {
+                            abi::BoundaryMoveRefusalWire::NoMovableWindow => {
+                                MoveRefusal::NoMovableWindow
+                            }
+                            abi::BoundaryMoveRefusalWire::WorkspaceOnNoSpace => {
+                                MoveRefusal::WorkspaceOnNoSpace
+                            }
+                            abi::BoundaryMoveRefusalWire::NoSuchWorkspace => {
+                                MoveRefusal::NoSuchWorkspace
+                            }
+                            abi::BoundaryMoveRefusalWire::AlreadyThere => MoveRefusal::AlreadyThere,
+                        })
+                    }
+                })
+            }
+            Tag::Moved => {
+                use rift_core::routing::Moved;
+                let w = *choice.borrow_payload_moved_unchecked();
+                C::Moved(match w.tag {
+                    abi::BoundaryMovedWireTag::Followed => {
+                        let f = *w.borrow_payload_followed_unchecked();
+                        Moved::Followed {
+                            across: from_spaces_wire(f.across),
+                            placeable: from_placeable_wire(f.placeable),
+                        }
+                    }
+                    abi::BoundaryMovedWireTag::Sent => Moved::Sent,
+                    abi::BoundaryMovedWireTag::Unplaceable => Moved::Unplaceable,
+                    abi::BoundaryMovedWireTag::IntoShown => Moved::IntoShown,
+                    abi::BoundaryMovedWireTag::OutOfShown => Moved::OutOfShown(
+                        from_remaining_wire(*w.borrow_payload_out_of_shown_unchecked()),
+                    ),
+                    abi::BoundaryMovedWireTag::BetweenHidden => Moved::BetweenHidden,
                 })
             }
         }
