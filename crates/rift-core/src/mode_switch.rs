@@ -20,17 +20,43 @@ pub enum Widths {
     Free,
 }
 
+/// The windows a workspace's layout shows, in its order, with its selection among them: a layout
+/// selects only one of its own windows, so a selection outside them cannot be written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Laid<W> {
+    /// No window selected.
+    Unselected(Vec<W>),
+    /// The windows before the selection, the selection, the windows after it.
+    Selected {
+        before: Vec<W>,
+        selected: W,
+        after: Vec<W>,
+    },
+}
+
+impl<W: Copy> Laid<W> {
+    /// The windows in order, and the selection.
+    pub fn into_parts(self) -> (Vec<W>, Option<W>) {
+        match self {
+            Laid::Unselected(windows) => (windows, None),
+            Laid::Selected { before, selected, after } => {
+                let windows = before.into_iter().chain([selected]).chain(after).collect();
+                (windows, Some(selected))
+            }
+        }
+    }
+}
+
 /// A mode switch's facts: the workspace's mode and the one asked for, its windows (those its
-/// layout shows, in the layout's order, then those it does not, in id order), which of them and
-/// of the selection are floating, the layout's selection, and the width setting.
+/// layout shows, in the layout's order, with its selection; then those it does not, in id order),
+/// which of them are floating, and the width setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwitchFacts<W> {
     pub current: Mode,
     pub desired: Mode,
-    pub laid_out: Vec<W>,
+    pub laid_out: Laid<W>,
     pub unlaid: Vec<W>,
     pub floating: Vec<W>,
-    pub selected: Option<W>,
     pub widths: Widths,
 }
 
@@ -83,29 +109,33 @@ pub enum ModeSwitch<W> {
 }
 
 /// A workspace switching from `current` to `desired`: unchanged if they are the same. Into or out
-/// of the floating mode, every window's floating mark goes and all of them rejoin; otherwise the
-/// floating windows stay out. The old selection is restored if it is not floating afterwards.
+/// of the floating mode, every window's floating mark goes and all of them rejoin, the selection
+/// with them; otherwise the floating windows stay out, and the selection is restored only if it is
+/// not one of them.
 pub fn mode_switch<W: Copy + PartialEq>(facts: SwitchFacts<W>) -> ModeSwitch<W> {
     if facts.current == facts.desired {
         return ModeSwitch::Unchanged;
     }
-    let order: Vec<W> = facts.laid_out.into_iter().chain(facts.unlaid).collect();
+    let (laid_out, selected) = facts.laid_out.into_parts();
+    let order: Vec<W> = laid_out.into_iter().chain(facts.unlaid).collect();
     let floating_mode = facts.current == Mode::Floating || facts.desired == Mode::Floating;
-    let (unfloat, still_floating) = if floating_mode {
-        let still = facts.floating.into_iter().filter(|w| !order.contains(w)).collect();
-        (Unfloat::Cleared(order.clone()), still)
+    let restore = |w| Selection::Restore(w);
+    let (unfloat, rejoin, selection) = if floating_mode {
+        let selection = selected.map_or(Selection::Fresh, restore);
+        (Unfloat::Cleared(order.clone()), order, selection)
     } else {
-        (Unfloat::Kept, facts.floating)
+        let floating = facts.floating;
+        let rejoin = order.into_iter().filter(|w| !floating.contains(w)).collect();
+        let selection = match selected {
+            Some(w) if !floating.contains(&w) => Selection::Restore(w),
+            _ => Selection::Fresh,
+        };
+        (Unfloat::Kept, rejoin, selection)
     };
-    let rejoin = order.into_iter().filter(|w| !still_floating.contains(w)).collect();
     let arrival = match facts.desired {
         Mode::Floating => Arrival::Spread,
         Mode::Scrolling => Arrival::Scrolling(facts.widths),
         Mode::Traditional | Mode::Bsp | Mode::Stack | Mode::MasterStack => Arrival::Tiled,
-    };
-    let selection = match facts.selected {
-        Some(w) if !still_floating.contains(&w) => Selection::Restore(w),
-        _ => Selection::Fresh,
     };
     ModeSwitch::Switch(SwitchPlan {
         unfloat,
@@ -205,12 +235,26 @@ mod tests {
         SwitchFacts {
             current,
             desired,
-            laid_out: vec![3, 1],
+            laid_out: Laid::Selected {
+                before: vec![3],
+                selected: 1,
+                after: vec![],
+            },
             unlaid: vec![2, 5],
             floating: vec![1, 5],
-            selected: Some(1),
             widths: Widths::Preserve,
         }
+    }
+
+    #[test]
+    fn the_selection_keeps_its_place_among_the_laid_out_windows() {
+        let laid = Laid::Selected {
+            before: vec![4u32, 2],
+            selected: 9,
+            after: vec![1, 7],
+        };
+        assert_eq!(laid.into_parts(), (vec![4, 2, 9, 1, 7], Some(9)));
+        assert_eq!(Laid::Unselected(vec![3u32, 1]).into_parts(), (vec![3, 1], None));
     }
 
     #[test]
@@ -230,7 +274,11 @@ mod tests {
             })
         );
         let tiled = SwitchFacts {
-            selected: Some(3),
+            laid_out: Laid::Selected {
+                before: vec![],
+                selected: 3,
+                after: vec![1],
+            },
             ..facts(Mode::Bsp, Mode::Stack)
         };
         let ModeSwitch::Switch(plan) = mode_switch(tiled) else {

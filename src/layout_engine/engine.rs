@@ -899,17 +899,16 @@ impl LayoutEngine {
                 .filter(|wid| !laid_out.contains(wid))
                 .collect();
             unlaid.sort();
-            let floating = (laid_out.iter().chain(&unlaid).chain(selected.as_ref()))
+            let floating = (laid_out.iter().chain(&unlaid))
                 .copied()
                 .filter(|wid| self.floats.is_floating(*wid))
                 .collect();
             SwitchFacts {
                 current: core_mode(workspace.layout_mode),
                 desired: core_mode(mode),
-                laid_out,
+                laid_out: laid(laid_out, selected),
                 unlaid,
                 floating,
-                selected,
                 widths: if self.layout_settings.scrolling.preserve_window_sizes {
                     Widths::Preserve
                 } else {
@@ -4556,6 +4555,32 @@ impl LayoutEngine {
         if let Some(workspace) = self.workspaces.reading(windows).active_workspace(space) {
             for &(window, frame) in floating_positions {
                 self.store_floating_position(workspace, window, frame);
+            }
+        }
+    }
+}
+
+/// A layout's windows with its selection among them. Every layout system selects one of its own
+/// windows (the BSP tree's node, the stack's list, the group forest's leaf, the columns' member),
+/// all of which `windows(.., WindowQuery::All)` lists.
+fn laid(
+    mut windows: Vec<WindowId>,
+    selected: Option<WindowId>,
+) -> rift_core::mode_switch::Laid<WindowId> {
+    use rift_core::mode_switch::Laid;
+    match selected {
+        None => Laid::Unselected(windows),
+        Some(selected) => {
+            let at = windows
+                .iter()
+                .position(|w| *w == selected)
+                .expect("a layout selects one of its own windows");
+            let after = windows.split_off(at + 1);
+            windows.pop();
+            Laid::Selected {
+                before: windows,
+                selected,
+                after,
             }
         }
     }

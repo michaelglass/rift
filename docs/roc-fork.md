@@ -1520,6 +1520,16 @@ engine's edge as `FullscreenKind` is).
   visible windows) and `refocus` (the selection restored only after a raise).
 - Plants 11/11. The first run's survivor (the windows outside the old layout rejoining unsorted)
   was a test gap: an engine test now pins their id order.
+- **The selection is one of the layout's windows, by construction** (the lead's question on
+  E1f-1). The first plan carried the selection beside the laid-out windows, so a switch into or
+  out of floating had a branch for a selection still floating after every mark was cleared. That
+  state is unreachable: every layout system's `selected_window` reads one of its own members (the
+  BSP tree's node, the stack's list, the group forest's focused leaf, the columns' member), all of
+  which `windows(.., WindowQuery::All)` lists, and the engine reads both in the same moment, so the
+  selection is neither another workspace's window nor stale. The facts now carry `Laid::{Unselected,
+  Selected { before, selected, after }}`, the engine building it at its edge (`laid`, one `expect`
+  naming the invariant), and the branch is gone. Plants 2/2 (the cleared selection dropped; the
+  selection moved out of its place).
 
 ### Follow-ups (named, not scheduled)
 
