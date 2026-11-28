@@ -10,6 +10,7 @@ pub mod camera;
 pub mod constraints;
 pub mod core;
 pub mod display_memory;
+pub mod event_routing;
 pub mod evictions;
 pub mod floats;
 pub mod focus;

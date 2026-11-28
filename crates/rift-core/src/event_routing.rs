@@ -1,0 +1,509 @@
+//! What the layout engine does with a layout event, from facts: which Space an added window
+//! belongs to, whether an event about a claimed window is ignored, how an observed window
+//! settles, what a focus event changes, whether a resize applies, and what an app's quit clears.
+//! Each kind of event has its own answer type; the engine keeps every payload (windows,
+//! workspaces, the layout found) and carries the answers out.
+
+use crate::mode_switch::Mode;
+
+/// Where a window's workspace is, as an added window reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Home<S> {
+    /// The window's workspace is on this Space.
+    Known(S),
+    /// The window has no workspace yet, or its workspace is on no Space.
+    Unknown,
+}
+
+/// The Space an added window is laid out on: its workspace's, when known, else the one the event
+/// reported.
+pub fn added_space<S>(reported: S, home: Home<S>) -> S {
+    match home {
+        Home::Known(space) => space,
+        Home::Unknown => reported,
+    }
+}
+
+/// Whether a window rift holds a claim on is claimed now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaimState {
+    Held,
+    Free,
+}
+
+/// What an event is about, as the claim gate reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subject {
+    /// A window's addition, suspension, removal or observation, and the window's claim.
+    Window(ClaimState),
+    /// Anything else.
+    Other,
+}
+
+/// Whether the engine handles an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gate {
+    Handle,
+    /// The window is claimed: its slot waits, nonparticipating, until the claim is released, and
+    /// no ordinary observation reactivates it.
+    ClaimHeld,
+}
+
+pub fn gate(subject: Subject) -> Gate {
+    match subject {
+        Subject::Window(ClaimState::Held) => Gate::ClaimHeld,
+        Subject::Window(ClaimState::Free) | Subject::Other => Gate::Handle,
+    }
+}
+
+/// What an observed window's target workspace does to its floating mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// A floating-mode workspace owns floating: the mark goes.
+    ClearFloating,
+    Keep,
+}
+
+pub fn observed_mark(target: Mode) -> Mark {
+    match target {
+        Mode::Floating => Mark::ClearFloating,
+        Mode::Traditional | Mode::Bsp | Mode::Stack | Mode::MasterStack | Mode::Scrolling => {
+            Mark::Keep
+        }
+    }
+}
+
+/// Whether an app rule asks for the observed window's focus: `P`, the request (the window and its
+/// workspace, and what the engine reads with them), read once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleFocus<P> {
+    Requested(P),
+    NoRequest,
+}
+
+impl<P> RuleFocus<P> {
+    /// The request without its payload.
+    pub fn word(&self) -> RuleFocus<()> {
+        match self {
+            RuleFocus::Requested(_) => RuleFocus::Requested(()),
+            RuleFocus::NoRequest => RuleFocus::NoRequest,
+        }
+    }
+
+    pub fn map<Q>(self, f: impl FnOnce(P) -> Q) -> RuleFocus<Q> {
+        match self {
+            RuleFocus::Requested(p) => RuleFocus::Requested(f(p)),
+            RuleFocus::NoRequest => RuleFocus::NoRequest,
+        }
+    }
+}
+
+/// Where an observed window was before: a workspace the engine knew it in, or none (initial
+/// discovery, a snapshot's recovery).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Known,
+    Discovered,
+}
+
+/// Whether the observed window floats, its rule applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Floats {
+    Floats,
+    Tiles,
+}
+
+/// An observed window after its relocation (tried only from a known source to another
+/// workspace): it went, or it stayed, with what the settling reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Relocated,
+    Stayed {
+        source: Source,
+        floats: Floats,
+        focus: RuleFocus<()>,
+    },
+}
+
+/// Which trees an observed window that stayed is taken out of before it is added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scrub {
+    /// A floating window from a known source: out of the target's tree.
+    FromTarget,
+    /// A tiled window from a known source: nothing to scrub.
+    Untouched,
+    /// A discovered tiled window: out of every tree but the target's.
+    AllButTarget,
+    /// A discovered floating window: out of every tree.
+    All,
+}
+
+/// Whether adding the observed window keeps the target layout's selection where it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preserve {
+    /// A tiled window no rule focuses: the selection stays.
+    KeepSelection,
+    LetGo,
+}
+
+/// How an observed window settles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Settle {
+    /// The relocation placed it: nothing more.
+    Relocated,
+    Stayed {
+        scrub: Scrub,
+        preserve: Preserve,
+    },
+}
+
+pub fn settle(outcome: Outcome) -> Settle {
+    match outcome {
+        Outcome::Relocated => Settle::Relocated,
+        Outcome::Stayed { source, floats, focus } => Settle::Stayed {
+            scrub: match (source, floats) {
+                (Source::Known, Floats::Floats) => Scrub::FromTarget,
+                (Source::Known, Floats::Tiles) => Scrub::Untouched,
+                (Source::Discovered, Floats::Tiles) => Scrub::AllButTarget,
+                (Source::Discovered, Floats::Floats) => Scrub::All,
+            },
+            preserve: match (floats, focus) {
+                (Floats::Tiles, RuleFocus::NoRequest) => Preserve::KeepSelection,
+                (Floats::Floats, _) | (Floats::Tiles, RuleFocus::Requested(())) => Preserve::LetGo,
+            },
+        },
+    }
+}
+
+/// Whether the workspace a rule focuses is the one its Space shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Showing {
+    RequestedWorkspace,
+    Another,
+}
+
+/// Whether the observation changed what the layout holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutChange {
+    Changed,
+    Unchanged,
+}
+
+/// What an observation's rule focus does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleFocusRoute<W, K> {
+    /// The workspace is not shown: the rule's workspace focus is handed on.
+    Defer(W, K),
+    /// The workspace is shown: the window is focused and raised.
+    Commit(W),
+    /// No focus asked; the layout changed.
+    Changed,
+    /// No focus asked; nothing changed.
+    Quiet,
+}
+
+pub fn rule_focus<W, K>(
+    focus: RuleFocus<(W, K, Showing)>,
+    change: LayoutChange,
+) -> RuleFocusRoute<W, K> {
+    match (focus, change) {
+        (RuleFocus::Requested((w, k, Showing::Another)), _) => RuleFocusRoute::Defer(w, k),
+        (RuleFocus::Requested((w, _, Showing::RequestedWorkspace)), _) => RuleFocusRoute::Commit(w),
+        (RuleFocus::NoRequest, LayoutChange::Changed) => RuleFocusRoute::Changed,
+        (RuleFocus::NoRequest, LayoutChange::Unchanged) => RuleFocusRoute::Quiet,
+    }
+}
+
+/// Whether a focused window is already rift's focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusNow {
+    AlreadyFocused,
+    NotFocused,
+}
+
+/// Where the layout's selection is, beside the focused window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionAt {
+    /// The selection is this window.
+    IsThisWindow,
+    /// The selection holds this window and others (a group).
+    Contains,
+    Elsewhere,
+}
+
+/// Where a focused window is, each fact only where it means something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement<W, L> {
+    /// Its app is hidden or it is minimized: rift does not take its focus.
+    Unavailable,
+    Floating(W),
+    /// The Space shows no layout.
+    NoLayout,
+    /// The Space's layout does not hold it.
+    NotInLayout,
+    InLayout {
+        window: W,
+        at: L,
+        focused: FocusNow,
+        selection: SelectionAt,
+        mode: Mode,
+    },
+}
+
+/// Whether the layout's selection moves onto the focused window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectMove {
+    Move,
+    /// It is the focus already and the selection holds it: the selection (a group) stays.
+    Keep,
+}
+
+/// Whether a focus event reports a layout change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Report {
+    /// The selection moved in a layout whose frames follow it (scrolling, floating).
+    Changed,
+    Quiet,
+}
+
+/// What a focus event does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusedRoute<W, L> {
+    Unavailable,
+    /// The floats take the focus.
+    Floating(W),
+    NoLayout,
+    NotInLayout,
+    Tiled {
+        window: W,
+        at: L,
+        select: SelectMove,
+        report: Report,
+    },
+}
+
+pub fn focused<W, L>(placement: Placement<W, L>) -> FocusedRoute<W, L> {
+    match placement {
+        Placement::Unavailable => FocusedRoute::Unavailable,
+        Placement::Floating(w) => FocusedRoute::Floating(w),
+        Placement::NoLayout => FocusedRoute::NoLayout,
+        Placement::NotInLayout => FocusedRoute::NotInLayout,
+        Placement::InLayout {
+            window,
+            at,
+            focused,
+            selection,
+            mode,
+        } => FocusedRoute::Tiled {
+            window,
+            at,
+            select: match (focused, selection) {
+                (FocusNow::AlreadyFocused, SelectionAt::IsThisWindow | SelectionAt::Contains) => {
+                    SelectMove::Keep
+                }
+                (FocusNow::NotFocused, _) | (_, SelectionAt::Elsewhere) => SelectMove::Move,
+            },
+            report: match (selection, mode) {
+                (
+                    SelectionAt::Contains | SelectionAt::Elsewhere,
+                    Mode::Scrolling | Mode::Floating,
+                ) => Report::Changed,
+                _ => Report::Quiet,
+            },
+        },
+    }
+}
+
+/// Whether a resized window is ordered out (its native departure's transition frames).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ordered {
+    OrderedOut,
+    Visible,
+}
+
+/// Whether a resize applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resized {
+    /// An ordered-out window's frames never edit the saved split.
+    IgnoredWhileHidden,
+    Apply,
+}
+
+pub fn resized(ordered: Ordered) -> Resized {
+    match ordered {
+        Ordered::OrderedOut => Resized::IgnoredWhileHidden,
+        Ordered::Visible => Resized::Apply,
+    }
+}
+
+/// Rift's focused window, beside an app that quit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusedApp {
+    ThisApp,
+    OtherApp,
+    NoFocusedApp,
+}
+
+/// Whether an app's quit clears rift's focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusAfterQuit {
+    Clear,
+    Keep,
+}
+
+pub fn app_quit(focused: FocusedApp) -> FocusAfterQuit {
+    match focused {
+        FocusedApp::ThisApp => FocusAfterQuit::Clear,
+        FocusedApp::OtherApp | FocusedApp::NoFocusedApp => FocusAfterQuit::Keep,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_added_window_takes_its_workspaces_space_when_known() {
+        assert_eq!(added_space(1u8, Home::Known(2)), 2);
+        assert_eq!(added_space(1u8, Home::Unknown), 1);
+    }
+
+    #[test]
+    fn an_event_about_a_claimed_window_is_ignored() {
+        assert_eq!(gate(Subject::Window(ClaimState::Held)), Gate::ClaimHeld);
+        assert_eq!(gate(Subject::Window(ClaimState::Free)), Gate::Handle);
+        assert_eq!(gate(Subject::Other), Gate::Handle);
+    }
+
+    #[test]
+    fn a_floating_mode_target_clears_the_floating_mark() {
+        assert_eq!(observed_mark(Mode::Floating), Mark::ClearFloating);
+        assert_eq!(observed_mark(Mode::Bsp), Mark::Keep);
+    }
+
+    #[test]
+    fn an_observed_window_settles_by_where_it_came_from_and_whether_it_floats() {
+        let stayed = |source, floats, focus| settle(Outcome::Stayed { source, floats, focus });
+        assert_eq!(settle(Outcome::Relocated), Settle::Relocated);
+        assert_eq!(
+            stayed(Source::Known, Floats::Floats, RuleFocus::NoRequest),
+            Settle::Stayed {
+                scrub: Scrub::FromTarget,
+                preserve: Preserve::LetGo
+            }
+        );
+        assert_eq!(
+            stayed(Source::Known, Floats::Tiles, RuleFocus::NoRequest),
+            Settle::Stayed {
+                scrub: Scrub::Untouched,
+                preserve: Preserve::KeepSelection
+            }
+        );
+        assert_eq!(
+            stayed(Source::Discovered, Floats::Tiles, RuleFocus::Requested(())),
+            Settle::Stayed {
+                scrub: Scrub::AllButTarget,
+                preserve: Preserve::LetGo
+            }
+        );
+        assert_eq!(
+            stayed(Source::Discovered, Floats::Floats, RuleFocus::NoRequest),
+            Settle::Stayed {
+                scrub: Scrub::All,
+                preserve: Preserve::LetGo
+            }
+        );
+    }
+
+    #[test]
+    fn a_rule_focus_commits_on_a_shown_workspace_and_defers_otherwise() {
+        use LayoutChange::{Changed, Unchanged};
+        let asked = |showing| RuleFocus::Requested((7u32, 3u8, showing));
+        assert_eq!(
+            rule_focus(asked(Showing::Another), Unchanged),
+            RuleFocusRoute::Defer(7, 3)
+        );
+        assert_eq!(
+            rule_focus(asked(Showing::RequestedWorkspace), Changed),
+            RuleFocusRoute::Commit(7)
+        );
+        assert_eq!(
+            rule_focus::<u32, u8>(RuleFocus::NoRequest, Changed),
+            RuleFocusRoute::Changed
+        );
+        assert_eq!(
+            rule_focus::<u32, u8>(RuleFocus::NoRequest, Unchanged),
+            RuleFocusRoute::Quiet
+        );
+    }
+
+    #[test]
+    fn a_focus_event_moves_the_selection_unless_it_holds_the_focus_already() {
+        use FocusNow::{AlreadyFocused, NotFocused};
+        use SelectionAt::*;
+        let tiled = |now, selection, mode| {
+            focused(Placement::InLayout {
+                window: 7u32,
+                at: 'L',
+                focused: now,
+                selection,
+                mode,
+            })
+        };
+        assert_eq!(tiled(AlreadyFocused, Contains, Mode::Bsp), FocusedRoute::Tiled {
+            window: 7,
+            at: 'L',
+            select: SelectMove::Keep,
+            report: Report::Quiet
+        });
+        assert_eq!(
+            tiled(NotFocused, Elsewhere, Mode::Scrolling),
+            FocusedRoute::Tiled {
+                window: 7,
+                at: 'L',
+                select: SelectMove::Move,
+                report: Report::Changed
+            }
+        );
+        assert_eq!(
+            tiled(AlreadyFocused, Elsewhere, Mode::Floating),
+            FocusedRoute::Tiled {
+                window: 7,
+                at: 'L',
+                select: SelectMove::Move,
+                report: Report::Changed
+            }
+        );
+        assert_eq!(
+            tiled(NotFocused, IsThisWindow, Mode::Scrolling),
+            FocusedRoute::Tiled {
+                window: 7,
+                at: 'L',
+                select: SelectMove::Move,
+                report: Report::Quiet
+            }
+        );
+        assert_eq!(
+            focused(Placement::<u32, char>::Unavailable),
+            FocusedRoute::Unavailable
+        );
+        assert_eq!(
+            focused(Placement::<u32, char>::Floating(7)),
+            FocusedRoute::Floating(7)
+        );
+        assert_eq!(focused(Placement::<u32, char>::NoLayout), FocusedRoute::NoLayout);
+        assert_eq!(
+            focused(Placement::<u32, char>::NotInLayout),
+            FocusedRoute::NotInLayout
+        );
+    }
+
+    #[test]
+    fn a_resize_applies_unless_the_window_is_ordered_out_and_a_quit_clears_its_apps_focus() {
+        assert_eq!(resized(Ordered::OrderedOut), Resized::IgnoredWhileHidden);
+        assert_eq!(resized(Ordered::Visible), Resized::Apply);
+        assert_eq!(app_quit(FocusedApp::ThisApp), FocusAfterQuit::Clear);
+        assert_eq!(app_quit(FocusedApp::OtherApp), FocusAfterQuit::Keep);
+        assert_eq!(app_quit(FocusedApp::NoFocusedApp), FocusAfterQuit::Keep);
+    }
+}

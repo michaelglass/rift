@@ -1687,8 +1687,32 @@ leaves) filled by move.
   onto the window's own workspace leaves the Rust refusal.
 - Plants 10/10 (one first written to use a moved value, rewritten).
 
-With E1g-3b, E1g is done, and with it E1: every function left in `engine.rs`'s E1-0 inventory
-that decided now asks a core, the Roc core deciding.
+With E1g-3b, E1g is done. E1 is not: E1h (event routing, `handle_event_inner`, with
+`normalize_event` taking the Space from the topology) remains, as the plan table says.
+
+**E1h-1 (2026-11-28): event routing's choices are core functions** (`rift_core::event_routing`),
+in the shape the lead approved with four changes: one source for the rule focus, the focus
+event's facts nested, names by meaning, and settle's input unable to pair a discovered window
+with a relocation.
+- `added_space(reported, Home::{Known(s), Unknown})` (was `normalize_event`'s lookup); `gate(Subject::
+  {Window(ClaimState::{Held, Free}), Other})` → `Gate::{Handle, ClaimHeld}`.
+- An observed window: `observed_mark(target mode)` → `Mark::{ClearFloating, Keep}`;
+  `settle(Outcome::{Relocated, Stayed { source: Known | Discovered, floats, focus }})` →
+  `Settle::{Relocated, Stayed { scrub: FromTarget | Untouched | AllButTarget | All, preserve:
+  KeepSelection | LetGo }}`; `rule_focus(RuleFocus<(W, K, Showing)>, LayoutChange)` →
+  `RuleFocusRoute::{Defer(w, k), Commit(w), Changed, Quiet}`. The rule's request is read once,
+  `RuleFocus<P>`: settle reads its word, `rule_focus` the request with whether its workspace is
+  shown, a fact that exists only when focus was asked.
+- `focused(Placement::{Unavailable, Floating(w), NoLayout, NotInLayout, InLayout { window, at,
+  focused: AlreadyFocused | NotFocused, selection: IsThisWindow | Contains | Elsewhere, mode }})`
+  → `FocusedRoute`, each variant one to one, the selection's move and the report from `InLayout`
+  alone.
+- `resized(Ordered::{OrderedOut, Visible})`; per screen the E1g `placed` route over a quiet
+  `located_place` (which `command_place` now builds on); `app_quit(FocusedApp::{ThisApp,
+  OtherApp, NoFocusedApp})` → `FocusAfterQuit`.
+- The writes stay effects, as approved (layout edits, floats, last focus, the native memory, the
+  machine steps, the relocation, addition and removal doors, the app-rule outcome).
+- Plants 12/12.
 
 ### Follow-ups (named, not scheduled)
 
@@ -1709,7 +1733,7 @@ that decided now asks a core, the Roc core deciding.
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1 is done; the lead names what follows.
+- Next: E1h-2a, the gate, added Space, focus, resize and quit decided in Roc.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

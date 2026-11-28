@@ -2377,15 +2377,16 @@ impl LayoutEngine {
     /// Lifecycle additions restore participation, never logical ownership.
     fn normalize_event(&self, windows: Windows<'_>, event: LayoutEvent) -> LayoutEvent {
         match event {
-            LayoutEvent::WindowAdded(space, window) => LayoutEvent::WindowAdded(
-                windows
+            LayoutEvent::WindowAdded(space, window) => {
+                use rift_core::event_routing::Home;
+                let home = windows
                     .workspace_for_window(window)
                     .and_then(|workspace| {
                         self.workspaces.reading(windows).workspace_space(workspace)
                     })
-                    .unwrap_or(space),
-                window,
-            ),
+                    .map_or(Home::Unknown, Home::Known);
+                LayoutEvent::WindowAdded(rift_core::event_routing::added_space(space, home), window)
+            }
             event => event,
         }
     }
@@ -2410,19 +2411,28 @@ impl LayoutEngine {
         debug!(?event);
         // Claims keep a nonparticipating canonical slot until release. Ordinary
         // observations cannot reactivate it; destruction ends the claim first.
-        if let LayoutEvent::WindowAdded(_, wid)
-        | LayoutEvent::WindowSuspended(wid)
-        | LayoutEvent::WindowRemoved(wid)
-        | LayoutEvent::WindowObserved(
-            _,
-            ResolvedWindow {
-                info: WindowLayoutInfo { window_id: wid, .. },
-                ..
-            },
-        ) = &event
-            && window_store.read().is_claimed(*wid)
         {
-            return EventResponse::default();
+            use rift_core::event_routing::{ClaimState, Gate, Subject};
+            let subject = match &event {
+                LayoutEvent::WindowAdded(_, wid)
+                | LayoutEvent::WindowSuspended(wid)
+                | LayoutEvent::WindowRemoved(wid)
+                | LayoutEvent::WindowObserved(
+                    _,
+                    ResolvedWindow {
+                        info: WindowLayoutInfo { window_id: wid, .. },
+                        ..
+                    },
+                ) => Subject::Window(if window_store.read().is_claimed(*wid) {
+                    ClaimState::Held
+                } else {
+                    ClaimState::Free
+                }),
+                _ => Subject::Other,
+            };
+            if rift_core::event_routing::gate(subject) == Gate::ClaimHeld {
+                return EventResponse::default();
+            }
         }
         match event {
             LayoutEvent::SpaceExposed(space, size) => {
@@ -2499,31 +2509,33 @@ impl LayoutEngine {
                     ),
                 });
 
+                use rift_core::event_routing::{
+                    Floats, LayoutChange, Mark, Outcome, Preserve, RuleFocus, RuleFocusRoute,
+                    Scrub, Settle, Showing, Source,
+                };
                 let target_workspace = effects.workspace_id;
                 let source_workspace = effects.source_workspace;
-                let should_focus = effects.focus;
                 let projected_space_before = source_workspace.map_or_else(
                     || self.space_with_window(window_store.read(), wid),
                     |id| self.projected_space_in(window_store.read(), id, wid),
                 );
                 let was_floating = self.floats.is_floating(wid);
-                let focus_request = self.apply_app_rule_outcome(
-                    wid,
-                    space,
-                    was_floating,
-                    effects,
-                    app_rule_outcome,
-                );
+                // The rule's focus request, read once.
+                let focus = self
+                    .apply_app_rule_outcome(wid, space, was_floating, effects, app_rule_outcome)
+                    .map_or(RuleFocus::NoRequest, RuleFocus::Requested);
 
                 // Workspace policy owns floating behavior without a global flag.
                 // Rule reapplication must not remove these windows from their groups.
-                if matches!(
-                    self.workspaces[target_workspace].layout_system,
-                    LayoutSystemKind::Floating(_)
-                ) {
+                let target_mode = system_mode(&self.workspaces[target_workspace].layout_system);
+                if rift_core::event_routing::observed_mark(target_mode) == Mark::ClearFloating {
                     self.floats.remove_floating(wid);
                 }
-                let should_float = self.floats.is_floating(wid);
+                let floats = if self.floats.is_floating(wid) {
+                    Floats::Floats
+                } else {
+                    Floats::Tiles
+                };
                 let relocated = source_workspace
                     .filter(|&source| source != target_workspace)
                     .is_some_and(|source| {
@@ -2535,37 +2547,58 @@ impl LayoutEngine {
                             WindowRelocation::Observed,
                         )
                     });
-                let mut membership_changed = relocated;
-                if source_workspace.is_some() {
-                    if should_float && !relocated {
-                        membership_changed |= self.workspace_contains_window(target_workspace, wid);
-                        self.workspaces[target_workspace]
-                            .layout_system
-                            .update(WindowChange::Remove(wid));
-                    }
+                let outcome = if relocated {
+                    Outcome::Relocated
                 } else {
-                    // Initial discovery and snapshot recovery have no authoritative source
-                    // projection. Keep the defensive scrub at that boundary only.
-                    let ids: Vec<_> =
-                        self.workspaces.reading(window_store.read()).catalog().collect();
-                    for id in ids {
-                        if !should_float && id == target_workspace {
-                            continue;
-                        }
-                        membership_changed |= self.workspace_contains_window(id, wid);
-                        self.workspaces[id].layout_system.update(WindowChange::Remove(wid));
+                    Outcome::Stayed {
+                        source: if source_workspace.is_some() {
+                            Source::Known
+                        } else {
+                            Source::Discovered
+                        },
+                        floats,
+                        focus: focus.word(),
                     }
-                }
-
-                if !relocated {
-                    let previous_selection = self
-                        .workspaces
-                        .reading(window_store.read())
-                        .active_layout(space, target_workspace)
-                        .filter(|_| !should_float && !should_focus)
-                        .and_then(|layout| {
-                            self.workspaces[target_workspace].layout_system.selected_window(layout)
-                        });
+                };
+                let mut membership_changed = relocated;
+                if let Settle::Stayed { scrub, preserve } =
+                    rift_core::event_routing::settle(outcome)
+                {
+                    match scrub {
+                        Scrub::Untouched => {}
+                        Scrub::FromTarget => {
+                            membership_changed |=
+                                self.workspace_contains_window(target_workspace, wid);
+                            self.workspaces[target_workspace]
+                                .layout_system
+                                .update(WindowChange::Remove(wid));
+                        }
+                        // Initial discovery and snapshot recovery have no authoritative source
+                        // projection: the scrub runs at that boundary only.
+                        Scrub::AllButTarget | Scrub::All => {
+                            let ids: Vec<_> =
+                                self.workspaces.reading(window_store.read()).catalog().collect();
+                            for id in ids {
+                                if scrub == Scrub::AllButTarget && id == target_workspace {
+                                    continue;
+                                }
+                                membership_changed |= self.workspace_contains_window(id, wid);
+                                self.workspaces[id].layout_system.update(WindowChange::Remove(wid));
+                            }
+                        }
+                    }
+                    let previous_selection = match preserve {
+                        Preserve::LetGo => None,
+                        Preserve::KeepSelection => self
+                            .workspaces
+                            .reading(window_store.read())
+                            .active_layout(space, target_workspace)
+                            .and_then(|layout| {
+                                self.workspaces[target_workspace]
+                                    .layout_system
+                                    .selected_window(layout)
+                            }),
+                    };
                     let contained = self.active_workspace_contains_window(
                         window_store.read(),
                         space,
@@ -2600,10 +2633,22 @@ impl LayoutEngine {
                     self.projected_space_in(window_store.read(), target_workspace, wid)
                         != projected_space_before;
 
-                if let Some((window, workspace)) = focus_request {
-                    if self.workspaces.reading(window_store.read()).active_workspace(space)
-                        != Some(workspace)
-                    {
+                let shown = self.workspaces.reading(window_store.read()).active_workspace(space);
+                let focus = focus.map(|(window, workspace)| {
+                    let showing = if shown == Some(workspace) {
+                        Showing::RequestedWorkspace
+                    } else {
+                        Showing::Another
+                    };
+                    (window, workspace, showing)
+                });
+                let change = if membership_changed {
+                    LayoutChange::Changed
+                } else {
+                    LayoutChange::Unchanged
+                };
+                match rift_core::event_routing::rule_focus(focus, change) {
+                    RuleFocusRoute::Defer(window, workspace) => {
                         app_rule_outcome.workspace_focus =
                             Some(AppRuleWorkspaceFocus { window, space, workspace });
                         return EventResponse {
@@ -2611,20 +2656,22 @@ impl LayoutEngine {
                             ..EventResponse::default()
                         };
                     }
-                    self.commit_workspace_focus(window_store, space, Some(window));
-                    return EventResponse {
-                        changed: membership_changed,
-                        raise_windows: vec![window],
-                        focus_window: Some(window),
-
-                        ..EventResponse::default()
-                    };
-                }
-                if membership_changed {
-                    return EventResponse {
-                        changed: true,
-                        ..EventResponse::default()
-                    };
+                    RuleFocusRoute::Commit(window) => {
+                        self.commit_workspace_focus(window_store, space, Some(window));
+                        return EventResponse {
+                            changed: membership_changed,
+                            raise_windows: vec![window],
+                            focus_window: Some(window),
+                            ..EventResponse::default()
+                        };
+                    }
+                    RuleFocusRoute::Changed => {
+                        return EventResponse {
+                            changed: true,
+                            ..EventResponse::default()
+                        };
+                    }
+                    RuleFocusRoute::Quiet => {}
                 }
             }
             LayoutEvent::AppClosed(pid) => {
@@ -2650,8 +2697,16 @@ impl LayoutEngine {
                                 })
                         },
                     );
-                if self.floats.focused().is_some_and(|wid| wid.pid == pid) {
-                    self.floats.set_focused(None);
+                {
+                    use rift_core::event_routing::{FocusAfterQuit, FocusedApp};
+                    let focused = match self.floats.focused() {
+                        Some(wid) if wid.pid == pid => FocusedApp::ThisApp,
+                        Some(_) => FocusedApp::OtherApp,
+                        None => FocusedApp::NoFocusedApp,
+                    };
+                    if rift_core::event_routing::app_quit(focused) == FocusAfterQuit::Clear {
+                        self.floats.set_focused(None);
+                    }
                 }
                 for (_, ws) in self.workspaces.workspaces.iter_mut() {
                     ws.layout_system.update(WindowChange::CloseApp(pid));
@@ -2696,54 +2751,87 @@ impl LayoutEngine {
                 };
             }
             LayoutEvent::WindowFocused(space, wid) => {
-                if window_store.is_temporarily_unavailable(wid) {
-                    return EventResponse::default();
-                }
-                if self.floats.is_floating(wid) {
-                    self.floats.set_focused(Some(wid));
-                    self.floats.set_last_focus(Some(wid));
-                } else if let Some((ws_id, layout)) =
-                    self.workspaces.reading(window_store.read()).active_layout_for_space(space)
-                {
-                    if !self.workspaces[ws_id].layout_system.contains_window(layout, wid) {
+                use rift_core::event_routing::{
+                    FocusNow, FocusedRoute, Placement, Report, SelectMove, SelectionAt,
+                };
+                let placement = if window_store.is_temporarily_unavailable(wid) {
+                    Placement::Unavailable
+                } else if self.floats.is_floating(wid) {
+                    Placement::Floating(wid)
+                } else {
+                    match self
+                        .workspaces
+                        .reading(window_store.read())
+                        .active_layout_for_space(space)
+                    {
+                        None => Placement::NoLayout,
+                        Some((workspace, layout)) => {
+                            let system = &self.workspaces[workspace].layout_system;
+                            if !system.contains_window(layout, wid) {
+                                Placement::NotInLayout
+                            } else {
+                                Placement::InLayout {
+                                    window: wid,
+                                    at: At { space, workspace, layout },
+                                    focused: if self.floats.focused() == Some(wid) {
+                                        FocusNow::AlreadyFocused
+                                    } else {
+                                        FocusNow::NotFocused
+                                    },
+                                    selection: if system.selected_window(layout) == Some(wid) {
+                                        SelectionAt::IsThisWindow
+                                    } else if system.selection_contains_window(layout, wid) {
+                                        SelectionAt::Contains
+                                    } else {
+                                        SelectionAt::Elsewhere
+                                    },
+                                    mode: system_mode(system),
+                                }
+                            }
+                        }
+                    }
+                };
+                match rift_core::event_routing::focused(placement) {
+                    FocusedRoute::Unavailable => return EventResponse::default(),
+                    FocusedRoute::Floating(wid) => {
+                        self.floats.set_focused(Some(wid));
+                        self.floats.set_last_focus(Some(wid));
+                    }
+                    FocusedRoute::NotInLayout => {
                         warn!(
                             "WindowFocused ignored: wid={:?} not in active layout for space {:?}",
                             wid, space
                         );
                         return EventResponse::default();
                     }
-                    let preserve_selection = self.floats.focused() == Some(wid)
-                        && self.workspaces[ws_id]
-                            .layout_system
-                            .selection_contains_window(layout, wid);
-                    self.floats.set_focused(Some(wid));
-                    let selection_changed =
-                        self.workspaces[ws_id].layout_system.selected_window(layout) != Some(wid);
-                    if !preserve_selection {
-                        let _ = self.workspaces[ws_id]
-                            .layout_system
-                            .focus(layout, Focus::Select(wid))
-                            .handled;
-                    }
-                    self.workspaces.set_last_focused_window(
-                        &window_store.core,
-                        space,
-                        ws_id,
-                        Some(wid),
-                    );
-                    return EventResponse {
-                        changed: selection_changed
-                            && matches!(
-                                self.active_layout_mode_at(window_store.read(), space),
-                                LayoutMode::Scrolling | LayoutMode::Floating
-                            ),
-                        ..EventResponse::default()
-                    };
-                } else {
-                    warn!(
+                    FocusedRoute::NoLayout => warn!(
                         "No active workspace/layout for focused window {:?} on space {:?}",
                         wid, space
-                    );
+                    ),
+                    FocusedRoute::Tiled {
+                        window,
+                        at: At { space, workspace, layout },
+                        select,
+                        report,
+                    } => {
+                        self.floats.set_focused(Some(window));
+                        if select == SelectMove::Move {
+                            let _ = self.workspaces[workspace]
+                                .layout_system
+                                .focus(layout, Focus::Select(window))
+                                .handled;
+                        }
+                        self.workspaces.set_last_focused_window(
+                            &window_store.core,
+                            space,
+                            workspace,
+                            Some(window),
+                        );
+                        return EventResponse {
+                            changed: report == Report::Changed,
+                            ..EventResponse::default()
+                        };
+                    }
                 }
             }
             LayoutEvent::WindowResized {
@@ -2754,11 +2842,17 @@ impl LayoutEngine {
             } => {
                 // Native departure no longer suspends logical availability. Its
                 // ordered-out transition frames still cannot edit the saved split.
-                if window_store
+                use rift_core::event_routing::{Ordered, Resized};
+                let ordered = if window_store
                     .read()
                     .record(wid)
                     .is_some_and(|r| r.visibility() == WindowVisibility::Hidden)
                 {
+                    Ordered::OrderedOut
+                } else {
+                    Ordered::Visible
+                };
+                if rift_core::event_routing::resized(ordered) == Resized::IgnoredWhileHidden {
                     return EventResponse::default();
                 }
                 self.constraints.step(rift_core::constraints::ConstraintsEvent::WidthSet {
@@ -2766,10 +2860,8 @@ impl LayoutEngine {
                     width: new_frame.size.width,
                 });
                 for (space, screen_frame, display_uuid) in screens.iter() {
-                    let Some((ws_id, layout)) = self
-                        .workspaces
-                        .reading(window_store.read())
-                        .active_layout_for_space(*space)
+                    let rift_core::routing::Placed::Act(At { workspace: ws_id, layout, .. }) =
+                        rift_core::routing::placed(self.located_place(window_store.read(), *space))
                     else {
                         debug!(
                             "No active workspace/layout for resized window {:?} on space {:?}; skipping",
@@ -2801,6 +2893,18 @@ impl LayoutEngine {
             Some(wid) if self.floats.is_floating(wid) => Focus::Floating(wid),
             Some(wid) => Focus::Tiled(wid),
         }
+    }
+
+    /// Where `space`'s workspace's layout is, or what is missing (no log: the caller says why).
+    fn located_place(&self, windows: Windows<'_>, space: SpaceId) -> rift_core::routing::Place<At> {
+        use rift_core::routing::Place;
+        let Some(workspace) = self.workspaces.reading(windows).active_workspace(space) else {
+            return Place::SpaceShowsNoWorkspace;
+        };
+        let Some(layout) = self.workspaces.reading(windows).active_layout(space, workspace) else {
+            return Place::WorkspaceHasNoLayout;
+        };
+        Place::Layout(At { space, workspace, layout })
     }
 
     /// Where a command on `space` acts: its workspace's layout, or what is missing.
