@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# The check runs. `roc/check.sh` (`mise run check`) is the full run, the publish gate: fmt,
-# `cargo check --locked` with and without `roc-core`, every test (the workspace, the lib with
-# `roc-core`, the Roc crate's differentials, rift-core), the drag fuzzer at 2000 x 40 both ways (four shards each),
-# and clippy with `roc-core`, gated: a warning not in roc/clippy-baseline.txt fails it, and so does
-# one the baseline lists that is gone (shrink the baseline in the same commit). `roc/check.sh fast` (`mise run check-fast`) is the inner loop: fmt,
-# the `roc-core` check, the lib with `roc-core`, rift-core-roc and rift-core, each drawn test cut
-# to the counts in FAST_CUTS; it is not a publish gate.
+# The check runs. `roc/check.sh` (`mise run check`) is the full run, the publish gate: fmt, every
+# build with and without `roc-core` (`--locked`), every test (the workspace, the lib with
+# `roc-core`, the Roc crate's differentials, rift-core), the drag fuzzer at 2000 x 40 both ways (four
+# shards each), and clippy with `roc-core`, gated: a warning not in roc/clippy-baseline.txt fails
+# it, and so does one the baseline lists that is gone (shrink the baseline in the same commit).
+# `roc/check.sh fast` (`mise run check-fast`) is the inner loop: fmt, the `roc-core` check, the lib
+# with `roc-core`, rift-core-roc and rift-core, each drawn test cut to the counts in FAST_CUTS; it
+# is not a publish gate.
 #
 # Everything is built first; then the test runs, which share no build, run side by side: the two
 # lib runs and the fuzzers through libtest (one process: nextest's process per test costs about
@@ -132,13 +133,15 @@ clippy_gate() {
 }
 
 run fmt cargo +nightly fmt --all --check
-if [ "$mode" = full ]; then
-    run check-plain cargo check --locked --workspace --all-targets
+# The full run has no separate `cargo check`: its builds compile every plain target (the lib, the
+# binaries, every test; there are no examples or benches), and the clippy gate type-checks every
+# target with roc-core. check-fast keeps the roc-core check, its quick first answer.
+if [ "$mode" != full ]; then
+    run check-roc cargo check --locked --workspace --all-targets --features roc-core
 fi
-run check-roc cargo check --locked --workspace --all-targets --features roc-core
 
 # The builds.
-run build-lib-roc cargo test --lib --features roc-core --no-run --message-format=json
+run build-lib-roc cargo test --locked --lib --features roc-core --no-run --message-format=json
 run build-core-roc cargo nextest run -p rift-core-roc --features roc --no-run
 run build-core cargo nextest run -p rift-core --no-run
 if [ "$mode" = full ]; then
