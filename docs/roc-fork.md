@@ -98,7 +98,8 @@ the dev backend runs the same program, and at nightly-2026-11-26-890d6c8 it does
   payload (`TraditionalAxis := {…}` in `TraditionalNode`): under dev the generated code reads
   the `Axis` payload's first word as a pointer to the 40-byte record, where the glue and speed
   keep it inline. Standalone repro (speed 7; size and dev SIGSEGV; the same record written
-  inline prints 7 everywhere): `roc/repros/recursive-nominal-payload/`. The earlier reductions
+  inline prints 7 everywhere): `roc/repros/recursive-nominal-payload/`, filed as
+  roc-lang/roc#13581. The earlier reductions
   (`roc/repros/dev-from-platform-crash/`) wrote the payload inline, which is why they never
   crashed.
 - Retry on a bump once both are fixed: `roc/bump.sh` runs rift-core-roc's layout tests under dev
@@ -1380,7 +1381,8 @@ The Roc core builds with `--opt=size --specialize=yes`, both explicit in
 `crates/rift-core-roc/build.rs` (`ROC_OPT=speed` the explicit alternative, `ROC_OPT=dev` only for
 the bump probe). The lead found that the nominal-payload crash follows `--specialize`, not
 `--opt`: Boxy lowering (`--specialize=no`, the default for `--opt=size` and `--opt=dev`) misreads
-the payload; lambda-set specialization is right under either optimizer. At nightly 2026-11-27,
+the payload (filed as roc-lang/roc#13581); lambda-set specialization is right under either
+optimizer. At nightly 2026-11-27,
 the repro (`roc/repros/recursive-nominal-payload/run.sh OPT [yes|no]`): dev, size and
 `speed --specialize=no` crash (exit 139); `size --specialize=yes` and speed print 7.
 
@@ -1397,7 +1399,8 @@ Measured at E1c-4a's tip:
 Every suite passes under both (the copy tripwires and every differential included); test run
 times are within run-to-run noise. The gain is the Roc build, about 35 s off every check after a
 Roc source change. `roc/bump.sh` probes the repro under dev, size and `speed --specialize=no`, so a
-bump says when Boxy's bug is fixed.
+bump says when Boxy's bug is fixed. **Removal condition:** drop `--specialize=yes` once #13581 is
+fixed and the bump probe passes under size (size's default lowering is then right again).
 
 **E1c-4b (2026-11-28): relocation decides in Roc.** The drop's tree is neither `Clone` nor
 `PartialEq`, so it cannot ride a plan a twin may override. Both cores decide on the facts' token

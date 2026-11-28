@@ -77,14 +77,14 @@ if ROC_OPT=dev CARGO_TARGET_DIR=target/roc-dev cargo test -q -p rift-core-roc --
 else
     echo "roc-bump: rift-core-roc's layout tests still fail under --opt=dev at $latest (target/roc-dev.log)"
 fi
-# The same crash reduced (roc/repros/recursive-nominal-payload): a nominal record as a recursive
-# union's variant payload, which Boxy lowering (--specialize=no, the default for --opt=size and
-# --opt=dev) misreads; rift builds with --specialize=yes. Never a gate: each probe says whether
-# Boxy still has the bug.
+# The same crash reduced (roc/repros/recursive-nominal-payload, roc-lang/roc#13581): a nominal
+# record as a recursive union's variant payload, which Boxy lowering (--specialize=no, the default
+# for --opt=size and --opt=dev) misreads; rift builds with --specialize=yes until #13581 is fixed
+# and the size probe passes. Never a gate: each probe says whether Boxy still has the bug.
 for probe in "dev" "size" "speed no"; do
     set -- $probe
     if ROC="$home/current/roc" roc/repros/recursive-nominal-payload/run.sh "$@" 2>/dev/null | grep -qx 7; then
-        echo "roc-bump: the recursive-nominal-payload repro passes under --opt=$1${2:+ --specialize=$2} at $latest (report it)"
+        echo "roc-bump: the recursive-nominal-payload repro passes under --opt=$1${2:+ --specialize=$2} at $latest (note it on roc-lang/roc#13581; under size, drop --specialize=yes from crates/rift-core-roc/build.rs)"
     else
         echo "roc-bump: the recursive-nominal-payload repro still crashes under --opt=$1${2:+ --specialize=$2} at $latest"
     fi

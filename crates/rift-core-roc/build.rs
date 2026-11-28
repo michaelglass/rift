@@ -46,11 +46,12 @@ fn main() {
 
     // Every build is LLVM-optimized for size with lambda-set specialization, both explicit:
     // Boxy lowering (`--specialize=no`, Roc's default for size and dev) misreads a nominal record
-    // as a recursive union's payload (roc/repros/recursive-nominal-payload), so it must never come
-    // back through a change to Roc's defaults; size builds the core in half speed's time
-    // (docs/roc-fork.md, "Size with specialization"). `ROC_OPT=speed` is the explicit
-    // alternative; `ROC_OPT=dev` exists only for `roc/bump.sh`'s probe of the dev backend
-    // (docs/roc-fork.md, "The dev backend").
+    // as a recursive union's payload (roc/repros/recursive-nominal-payload, roc-lang/roc#13581), so
+    // it must never come back through a change to Roc's defaults; size builds the core in half
+    // speed's time (docs/roc-fork.md, "Size with specialization"). Drop `--specialize=yes` once
+    // #13581 is fixed and `roc/bump.sh`'s repro probe passes under size. `ROC_OPT=speed` is the
+    // explicit alternative; `ROC_OPT=dev` exists only for `roc/bump.sh`'s probe of the dev
+    // backend (docs/roc-fork.md, "The dev backend").
     println!("cargo:rerun-if-env-changed=ROC_OPT");
     let build: &[&str] = match std::env::var("ROC_OPT").as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("size") => &[
