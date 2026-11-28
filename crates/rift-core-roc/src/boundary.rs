@@ -4394,6 +4394,213 @@ pub(crate) fn engine_geometry_choice(
 }
 
 // ---------------------------------------------------------------------------------------------
+// The layout engine's mode and restructuring choices.
+
+fn mode_wire(mode: rift_core::mode_switch::Mode) -> abi::BoundaryModeWire {
+    use rift_core::mode_switch::Mode;
+    match mode {
+        Mode::Traditional => abi::BoundaryModeWire::Traditional,
+        Mode::Bsp => abi::BoundaryModeWire::Bsp,
+        Mode::Stack => abi::BoundaryModeWire::Stack,
+        Mode::MasterStack => abi::BoundaryModeWire::MasterStack,
+        Mode::Scrolling => abi::BoundaryModeWire::Scrolling,
+        Mode::Floating => abi::BoundaryModeWire::Floating,
+    }
+}
+
+fn widths_wire(widths: rift_core::mode_switch::Widths) -> abi::BoundaryWidthsWire {
+    use rift_core::mode_switch::Widths;
+    match widths {
+        Widths::Preserve => abi::BoundaryWidthsWire::Preserve,
+        Widths::Free => abi::BoundaryWidthsWire::Free,
+    }
+}
+
+fn from_widths_wire(widths: abi::BoundaryWidthsWire) -> rift_core::mode_switch::Widths {
+    use rift_core::mode_switch::Widths;
+    match widths {
+        abi::BoundaryWidthsWire::Preserve => Widths::Preserve,
+        abi::BoundaryWidthsWire::Free => Widths::Free,
+    }
+}
+
+pub(crate) fn engine_mode_question(
+    question: rift_core::mode_switch::ModeQuestion<u64>,
+    host: &abi::RocHost,
+) -> abi::BoundaryModeQuestion {
+    use abi::BoundaryModeQuestionTag as Tag;
+    use rift_core::mode_switch::{DefaultMode, Laid, ModeQuestion as Q, Parent};
+    match question {
+        Q::Switch(facts) => {
+            let laid_out = match facts.laid_out {
+                Laid::Unselected(windows) => union!(
+                    BoundaryLaidWire,
+                    BoundaryLaidWirePayload.unselected(list(&windows, host)),
+                    abi::BoundaryLaidWireTag::Unselected
+                ),
+                Laid::Selected { before, selected, after } => union!(
+                    BoundaryLaidWire,
+                    BoundaryLaidWirePayload.selected(abi::BoundaryLaidSelected {
+                        before: list(&before, host),
+                        selected,
+                        after: list(&after, host),
+                    }),
+                    abi::BoundaryLaidWireTag::Selected
+                ),
+            };
+            union!(
+                BoundaryModeQuestion,
+                BoundaryModeQuestionPayload.switch(abi::BoundarySwitchFactsWire {
+                    current: mode_wire(facts.current),
+                    desired: mode_wire(facts.desired),
+                    laid_out,
+                    unlaid: list(&facts.unlaid, host),
+                    floating: list(&facts.floating, host),
+                    widths: widths_wire(facts.widths),
+                }),
+                Tag::Switch
+            )
+        }
+        Q::Resettle(ask) => {
+            let previous = match ask.previous {
+                Some(mode) => union!(
+                    BoundaryMaybeMode,
+                    BoundaryMaybeModePayload.some_mode(mode_wire(mode)),
+                    abi::BoundaryMaybeModeTag::SomeMode
+                ),
+                None => union!(
+                    BoundaryMaybeMode,
+                    BoundaryMaybeModePayload.no_mode,
+                    abi::BoundaryMaybeModeTag::NoMode
+                ),
+            };
+            union!(
+                BoundaryModeQuestion,
+                BoundaryModeQuestionPayload.resettle(abi::BoundaryResettleQuestion {
+                    default: match ask.default {
+                        DefaultMode::Changed => abi::BoundaryDefaultModeWire::Changed,
+                        DefaultMode::Same => abi::BoundaryDefaultModeWire::Same,
+                    },
+                    current: mode_wire(ask.current),
+                    desired: mode_wire(ask.desired),
+                    previous,
+                }),
+                Tag::Resettle
+            )
+        }
+        Q::Orientation(ask) => union!(
+            BoundaryModeQuestion,
+            BoundaryModeQuestionPayload.orientation(match ask.0 {
+                Parent::Stacked => abi::BoundaryParentWire::Stacked,
+                Parent::Split => abi::BoundaryParentWire::Split,
+            }),
+            Tag::Orientation
+        ),
+        Q::Toggled(ask) => union!(
+            BoundaryModeQuestion,
+            BoundaryModeQuestionPayload.toggled(list(&ask.0, host)),
+            Tag::Toggled
+        ),
+        Q::Refocus(ask) => union!(
+            BoundaryModeQuestion,
+            BoundaryModeQuestionPayload.refocus(abi::BoundaryRefocusQuestion {
+                raised: list(&ask.raised, host),
+                selected: maybe_word(ask.selected),
+            }),
+            Tag::Refocus
+        ),
+    }
+}
+
+fn from_selection_wire(
+    selection: abi::BoundarySelectionWire,
+) -> rift_core::mode_switch::Selection<u64> {
+    use rift_core::mode_switch::Selection;
+    match selection.tag {
+        // SAFETY: the tag says the payload is a word.
+        abi::BoundarySelectionWireTag::Restore => {
+            Selection::Restore(unsafe { *selection.borrow_payload_restore_unchecked() })
+        }
+        abi::BoundarySelectionWireTag::Fresh => Selection::Fresh,
+    }
+}
+
+/// A list of words Roc answered, read and released.
+///
+/// # Safety
+/// `words` must own one live Roc list reference.
+unsafe fn words_released(words: abi::RocListWith<u64, false>, host: &abi::RocHost) -> Vec<u64> {
+    let read = words.as_slice().to_vec();
+    // SAFETY: the list is Roc's answer, owned here and read in full above.
+    unsafe { release_flat(words, host) };
+    read
+}
+
+pub(crate) fn engine_mode_choice(
+    choice: abi::BoundaryModeChoice,
+    host: &abi::RocHost,
+) -> rift_core::mode_switch::ModeChoice<u64> {
+    use abi::BoundaryModeChoiceTag as Tag;
+    use rift_core::mode_switch::{
+        Arrival, ModeChoice as C, ModeSwitch, OrientationEdit, Resettle, SwitchPlan, ToggledWord,
+        Unfloat,
+    };
+    // SAFETY: each arm reads the payload its tag names, and each list in it is Roc's answer,
+    // owned here and released once.
+    match choice.tag {
+        Tag::Switch => {
+            let switch = unsafe { choice.borrow_payload_switch_unchecked() };
+            C::Switch(match switch.tag {
+                abi::BoundaryModeSwitchWireTag::Unchanged => ModeSwitch::Unchanged,
+                abi::BoundaryModeSwitchWireTag::Switch => {
+                    let plan = unsafe { switch.borrow_payload_switch_unchecked() };
+                    let unfloat = match plan.unfloat.tag {
+                        abi::BoundaryUnfloatWireTag::Cleared => Unfloat::Cleared(unsafe {
+                            words_released(*plan.unfloat.borrow_payload_cleared_unchecked(), host)
+                        }),
+                        abi::BoundaryUnfloatWireTag::Kept => Unfloat::Kept,
+                    };
+                    let arrival = match plan.arrival.tag {
+                        abi::BoundaryArrivalWireTag::Spread => Arrival::Spread,
+                        abi::BoundaryArrivalWireTag::Scrolling => {
+                            Arrival::Scrolling(from_widths_wire(unsafe {
+                                *plan.arrival.borrow_payload_scrolling_unchecked()
+                            }))
+                        }
+                        abi::BoundaryArrivalWireTag::Tiled => Arrival::Tiled,
+                    };
+                    ModeSwitch::Switch(SwitchPlan {
+                        unfloat,
+                        rejoin: unsafe { words_released(plan.rejoin, host) },
+                        arrival,
+                        selection: from_selection_wire(plan.selection),
+                    })
+                }
+            })
+        }
+        Tag::Resettle => {
+            C::Resettle(match unsafe { *choice.borrow_payload_resettle_unchecked() } {
+                abi::BoundaryResettleWire::Switch => Resettle::Switch,
+                abi::BoundaryResettleWire::Keep => Resettle::Keep,
+            })
+        }
+        Tag::Orientation => {
+            C::Orientation(match unsafe { *choice.borrow_payload_orientation_unchecked() } {
+                abi::BoundaryOrientationEditWire::Restack => OrientationEdit::Restack,
+                abi::BoundaryOrientationEditWire::Toggle => OrientationEdit::Toggle,
+            })
+        }
+        Tag::Toggled => C::Toggled(match unsafe { *choice.borrow_payload_toggled_unchecked() } {
+            abi::BoundaryToggledWire::Raise => ToggledWord::Raise,
+            abi::BoundaryToggledWire::Next => ToggledWord::Next,
+        }),
+        Tag::Refocus => C::Refocus(from_selection_wire(unsafe {
+            *choice.borrow_payload_refocus_unchecked()
+        })),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The layout engine's remaining placement choices.
 
 pub(crate) fn engine_place_question(

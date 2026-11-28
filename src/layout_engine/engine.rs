@@ -379,6 +379,33 @@ impl LayoutEngine {
         rust
     }
 
+    /// One of the engine's mode and restructuring choices, answered in its own kind: the Rust
+    /// core's answer, and under `roc-core` the Roc core's, which decides (a difference, or an
+    /// answer of another kind, reported; the Rust answer stands). A stack toggle's raised windows
+    /// never cross back: Roc says whether to raise, and the engine puts the windows back.
+    fn moding<A: rift_core::mode_switch::ModeAsk<WindowId>>(ask: &A) -> A::Answer {
+        let rust = ask.answer();
+        #[cfg(feature = "roc-core")]
+        let rust = {
+            use crate::roc_path::{FromWord, Word};
+            let words = ask.question().map(Word::word);
+            let roc = rift_core_roc::mode_switch::engine_mode(words.clone());
+            let rust_words =
+                A::choice(&rust).try_map(|w| Some(w.word())).expect("a word per window");
+            crate::roc_path::decided(
+                &crate::roc_path::MODES,
+                "engine_mode",
+                &[],
+                &words,
+                rust,
+                &rust_words,
+                Ok(roc),
+                |roc| ask.of(roc.try_map(WindowId::from_word)?),
+            )
+        };
+        rust
+    }
+
     /// One of the layout pass's floating geometry questions, answered in its own kind: the Rust
     /// core's answer, and under `roc-core` the Roc core's, which decides (a difference, or an
     /// answer of another kind, reported; the Rust answer stands).
@@ -916,7 +943,7 @@ impl LayoutEngine {
                 },
             }
         };
-        let plan = match rift_core::mode_switch::mode_switch(facts) {
+        let plan = match Self::moding(&facts) {
             ModeSwitch::Unchanged => return false,
             ModeSwitch::Switch(plan) => plan,
         };
@@ -987,7 +1014,7 @@ impl LayoutEngine {
         } else {
             Parent::Split
         };
-        match rift_core::mode_switch::orientation_edit(parent) {
+        match Self::moding(&rift_core::mode_switch::OrientationAsk(parent)) {
             OrientationEdit::Restack => Self::response_for_raised_windows(
                 system
                     .edit(layout, LayoutEdit::Group(GroupEdit::Stack(default_orientation)))
@@ -1015,20 +1042,23 @@ impl LayoutEngine {
                 LayoutEdit::Group(GroupEdit::Unstack(default_orientation)),
             )
             .into_windows();
-        let raised_windows = match rift_core::mode_switch::toggled(unstacked) {
+        let raised_windows = match Self::moding(&rift_core::mode_switch::ToggledAsk(unstacked)) {
             Toggled::Raise(windows) => windows,
             Toggled::Next => {
                 let stacked = system
                     .edit(layout, LayoutEdit::Group(GroupEdit::Stack(default_orientation)))
                     .into_windows();
-                match rift_core::mode_switch::toggled(stacked) {
+                match Self::moding(&rift_core::mode_switch::ToggledAsk(stacked)) {
                     Toggled::Raise(windows) => windows,
                     Toggled::Next => system.windows(layout, WindowQuery::Visible),
                 }
             }
         };
 
-        let refocus = rift_core::mode_switch::refocus(&raised_windows, selected_window);
+        let refocus = Self::moding(&rift_core::mode_switch::RefocusAsk {
+            raised: raised_windows.clone(),
+            selected: selected_window,
+        });
         let mut response = Self::response_for_raised_windows(raised_windows);
         if let Selection::Restore(selected_window) = refocus
             && system.focus(layout, Focus::Select(selected_window)).handled
@@ -1125,16 +1155,16 @@ impl LayoutEngine {
                 continue;
             };
             let desired = self.workspaces.resolve_layout_mode_for_workspace(index, &workspace.name);
-            let resettle = rift_core::mode_switch::resettle(
-                if mode_changed {
+            let resettle = Self::moding(&rift_core::mode_switch::ResettleAsk {
+                default: if mode_changed {
                     rift_core::mode_switch::DefaultMode::Changed
                 } else {
                     rift_core::mode_switch::DefaultMode::Same
                 },
-                core_mode(workspace.layout_mode()),
-                core_mode(desired),
-                previous_modes.get(&id).copied().map(core_mode),
-            );
+                current: core_mode(workspace.layout_mode()),
+                desired: core_mode(desired),
+                previous: previous_modes.get(&id).copied().map(core_mode),
+            });
             if resettle == rift_core::mode_switch::Resettle::Switch {
                 self.switch_workspace_layout_mode(window_store.read(), space, id, desired);
             }
@@ -5269,6 +5299,78 @@ mod tests {
         assert_eq!(
             LayoutEngine::displaying(&moving(Origin::Unassigned, here)),
             Move::Unassigned
+        );
+    }
+
+    /// Every kind of mode and restructuring question through the engine's door, a stack toggle's
+    /// raised windows put back; under `roc-core` the Roc core answers too (a difference, or an
+    /// answer of another kind, fails here).
+    #[test]
+    fn each_mode_question_answers_in_its_own_kind() {
+        use rift_core::mode_switch::{
+            Arrival, DefaultMode, Laid, Mode, ModeSwitch, OrientationAsk, OrientationEdit, Parent,
+            RefocusAsk, Resettle, ResettleAsk, Selection, SwitchFacts, SwitchPlan, Toggled,
+            ToggledAsk, Unfloat, Widths,
+        };
+        let (a, b, c) = (WindowId::new(7, 1), WindowId::new(7, 2), WindowId::new(8, 1));
+        let facts = |current, desired| SwitchFacts {
+            current,
+            desired,
+            laid_out: Laid::Selected {
+                before: vec![a],
+                selected: b,
+                after: vec![],
+            },
+            unlaid: vec![c],
+            floating: vec![b],
+            widths: Widths::Free,
+        };
+        assert_eq!(
+            LayoutEngine::moding(&facts(Mode::Bsp, Mode::Bsp)),
+            ModeSwitch::Unchanged
+        );
+        assert_eq!(
+            LayoutEngine::moding(&facts(Mode::Bsp, Mode::Scrolling)),
+            ModeSwitch::Switch(SwitchPlan {
+                unfloat: Unfloat::Kept,
+                rejoin: vec![a, c],
+                arrival: Arrival::Scrolling(Widths::Free),
+                selection: Selection::Fresh,
+            })
+        );
+        assert_eq!(
+            LayoutEngine::moding(&facts(Mode::Floating, Mode::Stack)),
+            ModeSwitch::Switch(SwitchPlan {
+                unfloat: Unfloat::Cleared(vec![a, b, c]),
+                rejoin: vec![a, b, c],
+                arrival: Arrival::Tiled,
+                selection: Selection::Restore(b),
+            })
+        );
+        assert_eq!(
+            LayoutEngine::moding(&ResettleAsk {
+                default: DefaultMode::Same,
+                current: Mode::Bsp,
+                desired: Mode::Stack,
+                previous: Some(Mode::Bsp),
+            }),
+            Resettle::Switch
+        );
+        assert_eq!(
+            LayoutEngine::moding(&OrientationAsk(Parent::Stacked)),
+            OrientationEdit::Restack
+        );
+        assert_eq!(
+            LayoutEngine::moding(&ToggledAsk(vec![a, c])),
+            Toggled::Raise(vec![a, c])
+        );
+        assert_eq!(LayoutEngine::moding(&ToggledAsk(Vec::new())), Toggled::Next);
+        assert_eq!(
+            LayoutEngine::moding(&RefocusAsk {
+                raised: vec![a],
+                selected: Some(c)
+            }),
+            Selection::Restore(c)
         );
     }
 

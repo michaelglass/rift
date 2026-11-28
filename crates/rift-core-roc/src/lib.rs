@@ -2544,6 +2544,23 @@ pub mod geometry {
     }
 }
 
+/// The layout engine's mode and restructuring choices (`rift_core::mode_switch`).
+pub mod mode_switch {
+    use rift_core::mode_switch::{ModeChoice, ModeQuestion};
+
+    use crate::{abi, boundary, host};
+
+    /// One of the layout engine's mode and restructuring choices
+    /// (`rift_core::mode_switch::choose_mode`): every fact is in the question.
+    pub fn engine_mode(question: ModeQuestion<u64>) -> ModeChoice<u64> {
+        let host = host();
+        let question = boundary::engine_mode_question(question, &host);
+        // SAFETY: the question is handed to Roc, which consumes it (its lists with it); the
+        // choice's lists are read and released by the conversion.
+        boundary::engine_mode_choice(unsafe { abi::roc_engine_mode(question) }, &host)
+    }
+}
+
 /// The layout engine's placement choices (`rift_core::placement`).
 pub mod placement {
     use rift_core::layout::bsp_tree::Direction;

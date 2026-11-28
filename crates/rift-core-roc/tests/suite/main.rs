@@ -20,6 +20,7 @@ mod layout;
 mod lifecycle;
 mod main_window;
 mod measure;
+mod mode_switch;
 mod modes;
 mod native_memory;
 mod placement;

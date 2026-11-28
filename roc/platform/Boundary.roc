@@ -1067,6 +1067,52 @@ Boundary := [].{
 	## A floating geometry answer.
 	GeometryChoice := [Floating(Rect), Fullscreen(Rect), Inactive(Rect), Shown(VisibilityWire)]
 
+	# The layout engine's mode and restructuring choices (`rift_core::mode_switch::choose_mode`):
+	# windows are one word each.
+
+	ModeWire := [Traditional, Bsp, Stack, MasterStack, Scrolling, Floating]
+
+	WidthsWire := [Preserve, Free]
+
+	LaidSelected := { before : List(U64), selected : U64, after : List(U64) }
+
+	## A layout's windows, its selection among them.
+	LaidWire := [Unselected(List(U64)), Selected(LaidSelected)]
+
+	SwitchFactsWire := { current : ModeWire, desired : ModeWire, laid_out : LaidWire, unlaid : List(U64), floating : List(U64), widths : WidthsWire }
+
+	DefaultModeWire := [Changed, Same]
+
+	MaybeMode := [NoMode, SomeMode(ModeWire)]
+
+	ResettleQuestion := { default : DefaultModeWire, current : ModeWire, desired : ModeWire, previous : MaybeMode }
+
+	ParentWire := [Stacked, Split]
+
+	RefocusQuestion := { raised : List(U64), selected : MaybeWord }
+
+	## One of the layout engine's mode and restructuring questions.
+	ModeQuestion := [Switch(SwitchFactsWire), Resettle(ResettleQuestion), Orientation(ParentWire), Toggled(List(U64)), Refocus(RefocusQuestion)]
+
+	UnfloatWire := [Cleared(List(U64)), Kept]
+
+	ArrivalWire := [Spread, Scrolling(WidthsWire), Tiled]
+
+	SelectionWire := [Restore(U64), Fresh]
+
+	SwitchPlanWire := { unfloat : UnfloatWire, rejoin : List(U64), arrival : ArrivalWire, selection : SelectionWire }
+
+	ModeSwitchWire := [Unchanged, Switch(SwitchPlanWire)]
+
+	ResettleWire := [Switch, Keep]
+
+	OrientationEditWire := [Restack, Toggle]
+
+	ToggledWire := [Raise, Next]
+
+	## A mode or restructuring answer.
+	ModeChoice := [Switch(ModeSwitchWire), Resettle(ResettleWire), Orientation(OrientationEditWire), Toggled(ToggledWire), Refocus(SelectionWire)]
+
 	# The layout engine's remaining placement choices (`rift_core::placement::choose_place`):
 	# windows and workspaces are one word each; the layout and a rule's placement and resize are
 	# tokens.

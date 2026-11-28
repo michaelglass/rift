@@ -254,6 +254,11 @@ pub(crate) static DISPLAYS: Family = Family::new();
 #[cfg(feature = "roc-core")]
 pub(crate) static GEOMETRY: Family = Family::new();
 
+/// The layout engine's mode and restructuring questions (`rift_core::mode_switch`,
+/// `EngineModes.roc`): mode switches, settings re-settling, the orientation and stack toggles.
+#[cfg(feature = "roc-core")]
+pub(crate) static MODES: Family = Family::new();
+
 /// The reconciler (`rift_core::RustCore` and the Roc core's `step`): every effect it decides.
 #[cfg(feature = "roc-core")]
 pub(crate) static RECONCILER: Family = Family::new();

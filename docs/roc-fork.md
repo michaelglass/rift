@@ -1531,6 +1531,24 @@ engine's edge as `FullscreenKind` is).
   naming the invariant), and the branch is gone. Plants 2/2 (the cleared selection dropped; the
   selection moved out of its place).
 
+**E1f-2 (2026-11-28): layout mode and the restructuring commands decide in Roc.**
+`rift_core::mode_switch::ModeAsk`, one per kind (`SwitchFacts` → `ModeSwitch`, `ResettleAsk` →
+`Resettle`, `OrientationAsk` → `OrientationEdit`, `ToggledAsk` → `Toggled`, `RefocusAsk` →
+`Selection`), the wire form `ModeQuestion`/`ModeChoice` behind one Roc entry (`roc_engine_mode`,
+`roc/core/EngineModes.roc`); the engine's door is `LayoutEngine::moding`, in a new family `MODES`
+(reported at exit). A stack toggle's raised windows never cross back: Roc answers `Raise` or
+`Next` (`ToggledWord`) and `of` puts the ask's windows back. The switch plan's lists (`rejoin`,
+the cleared windows) are lists Roc allocates; the boundary reads and releases them.
+- Differential (`rift-core-roc/tests/suite/mode_switch.rs`): 20 000 random questions, switches
+  between every pair of modes (the same one too) with selections tiled and floating; each switch
+  outcome must be reached (unchanged, cleared, kept), and every Roc allocation released.
+  check-fast cuts it to 2000.
+- Tests: every kind through the engine's door, the raised windows put back.
+- Plants 11/11, among them a toggle question answered as an orientation one (caught at the door)
+  and the rejoin list left live (caught by the allocation count).
+
+With E1f-2, E1f is done.
+
 ### Follow-ups (named, not scheduled)
 
 - **The listing's Space as a type, not a convention.** Several engine paths
@@ -1543,7 +1561,7 @@ engine's edge as `FullscreenKind` is).
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1f-2, layout mode and the restructuring commands decided in Roc.
+- Next: E1g, command routing.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

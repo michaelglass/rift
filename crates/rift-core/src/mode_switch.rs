@@ -227,6 +227,257 @@ pub fn refocus<W: Copy>(raised: &[W], selected: Option<W>) -> Selection<W> {
     }
 }
 
+/// A resettle's facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResettleAsk {
+    pub default: DefaultMode,
+    pub current: Mode,
+    pub desired: Mode,
+    pub previous: Option<Mode>,
+}
+
+/// An orientation toggle's facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OrientationAsk(pub Parent);
+
+/// A stack toggle edit's facts: the windows it touched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToggledAsk<W>(pub Vec<W>);
+
+/// A stack toggle's refocus facts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefocusAsk<W> {
+    pub raised: Vec<W>,
+    pub selected: Option<W>,
+}
+
+/// The layout engine's mode and restructuring choices, as a question (the wire form a Roc core
+/// answers): windows `W`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModeQuestion<W> {
+    Switch(SwitchFacts<W>),
+    Resettle(ResettleAsk),
+    Orientation(OrientationAsk),
+    Toggled(ToggledAsk<W>),
+    Refocus(RefocusAsk<W>),
+}
+
+/// A stack toggle edit's answer in its wire form: the windows raised are the ask's, put back by
+/// the engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToggledWord {
+    Raise,
+    Next,
+}
+
+/// A mode or restructuring answer, in its wire form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModeChoice<W> {
+    Switch(ModeSwitch<W>),
+    Resettle(Resettle),
+    Orientation(OrientationEdit),
+    Toggled(ToggledWord),
+    Refocus(Selection<W>),
+}
+
+/// The answer to `question` (the wire form's), from the functions above.
+pub fn choose_mode<W: Copy + PartialEq>(question: ModeQuestion<W>) -> ModeChoice<W> {
+    match question {
+        ModeQuestion::Switch(facts) => ModeChoice::Switch(mode_switch(facts)),
+        ModeQuestion::Resettle(a) => ModeChoice::Resettle(a.answer()),
+        ModeQuestion::Orientation(a) => ModeChoice::Orientation(orientation_edit(a.0)),
+        ModeQuestion::Toggled(a) => ModeChoice::Toggled(match toggled(a.0) {
+            Toggled::Raise(_) => ToggledWord::Raise,
+            Toggled::Next => ToggledWord::Next,
+        }),
+        ModeQuestion::Refocus(a) => ModeChoice::Refocus(refocus(&a.raised, a.selected)),
+    }
+}
+
+impl<W> Laid<W> {
+    pub fn map<V>(self, f: impl Fn(W) -> V) -> Laid<V> {
+        match self {
+            Laid::Unselected(windows) => Laid::Unselected(windows.into_iter().map(f).collect()),
+            Laid::Selected { before, selected, after } => Laid::Selected {
+                before: before.into_iter().map(&f).collect(),
+                selected: f(selected),
+                after: after.into_iter().map(&f).collect(),
+            },
+        }
+    }
+}
+
+impl<W> ModeQuestion<W> {
+    /// The question with its windows mapped (to the words a Roc core reads).
+    pub fn map<V>(self, f: impl Fn(W) -> V) -> ModeQuestion<V> {
+        let all = |windows: Vec<W>| windows.into_iter().map(&f).collect::<Vec<V>>();
+        match self {
+            ModeQuestion::Switch(facts) => ModeQuestion::Switch(SwitchFacts {
+                current: facts.current,
+                desired: facts.desired,
+                laid_out: facts.laid_out.map(&f),
+                unlaid: all(facts.unlaid),
+                floating: all(facts.floating),
+                widths: facts.widths,
+            }),
+            ModeQuestion::Resettle(a) => ModeQuestion::Resettle(a),
+            ModeQuestion::Orientation(a) => ModeQuestion::Orientation(a),
+            ModeQuestion::Toggled(a) => ModeQuestion::Toggled(ToggledAsk(all(a.0))),
+            ModeQuestion::Refocus(a) => ModeQuestion::Refocus(RefocusAsk {
+                selected: a.selected.map(&f),
+                raised: all(a.raised),
+            }),
+        }
+    }
+}
+
+impl<W> Selection<W> {
+    pub fn try_map<V>(self, f: impl Fn(W) -> Option<V>) -> Option<Selection<V>> {
+        Some(match self {
+            Selection::Restore(w) => Selection::Restore(f(w)?),
+            Selection::Fresh => Selection::Fresh,
+        })
+    }
+}
+
+impl<W> ModeChoice<W> {
+    /// The choice with its windows mapped back; `None` if one does not map.
+    pub fn try_map<V>(self, f: impl Fn(W) -> Option<V>) -> Option<ModeChoice<V>> {
+        let all = |windows: Vec<W>| windows.into_iter().map(&f).collect::<Option<Vec<V>>>();
+        Some(match self {
+            ModeChoice::Switch(ModeSwitch::Unchanged) => ModeChoice::Switch(ModeSwitch::Unchanged),
+            ModeChoice::Switch(ModeSwitch::Switch(plan)) => {
+                ModeChoice::Switch(ModeSwitch::Switch(SwitchPlan {
+                    unfloat: match plan.unfloat {
+                        Unfloat::Cleared(windows) => Unfloat::Cleared(all(windows)?),
+                        Unfloat::Kept => Unfloat::Kept,
+                    },
+                    rejoin: all(plan.rejoin)?,
+                    arrival: plan.arrival,
+                    selection: plan.selection.try_map(&f)?,
+                }))
+            }
+            ModeChoice::Resettle(r) => ModeChoice::Resettle(r),
+            ModeChoice::Orientation(o) => ModeChoice::Orientation(o),
+            ModeChoice::Toggled(t) => ModeChoice::Toggled(t),
+            ModeChoice::Refocus(selection) => ModeChoice::Refocus(selection.try_map(&f)?),
+        })
+    }
+}
+
+/// One mode or restructuring question with its own answer type: its wire form, its answer's,
+/// and [`ModeChoice`]; `of` takes only a choice of its own kind (any other: a twin's bug).
+pub trait ModeAsk<W> {
+    type Answer: PartialEq + std::fmt::Debug;
+
+    /// The Rust core's answer.
+    fn answer(&self) -> Self::Answer;
+
+    fn question(&self) -> ModeQuestion<W>;
+
+    fn choice(answer: &Self::Answer) -> ModeChoice<W>;
+
+    fn of(&self, choice: ModeChoice<W>) -> Option<Self::Answer>;
+}
+
+impl<W: Copy + PartialEq + std::fmt::Debug> ModeAsk<W> for SwitchFacts<W> {
+    type Answer = ModeSwitch<W>;
+
+    fn answer(&self) -> ModeSwitch<W> { mode_switch(self.clone()) }
+
+    fn question(&self) -> ModeQuestion<W> { ModeQuestion::Switch(self.clone()) }
+
+    fn choice(answer: &ModeSwitch<W>) -> ModeChoice<W> { ModeChoice::Switch(answer.clone()) }
+
+    fn of(&self, choice: ModeChoice<W>) -> Option<ModeSwitch<W>> {
+        match choice {
+            ModeChoice::Switch(answer) => Some(answer),
+            _ => None,
+        }
+    }
+}
+
+impl ResettleAsk {
+    fn answer(&self) -> Resettle {
+        resettle(self.default, self.current, self.desired, self.previous)
+    }
+}
+
+impl<W> ModeAsk<W> for ResettleAsk {
+    type Answer = Resettle;
+
+    fn answer(&self) -> Resettle { ResettleAsk::answer(self) }
+
+    fn question(&self) -> ModeQuestion<W> { ModeQuestion::Resettle(*self) }
+
+    fn choice(answer: &Resettle) -> ModeChoice<W> { ModeChoice::Resettle(*answer) }
+
+    fn of(&self, choice: ModeChoice<W>) -> Option<Resettle> {
+        match choice {
+            ModeChoice::Resettle(answer) => Some(answer),
+            _ => None,
+        }
+    }
+}
+
+impl<W> ModeAsk<W> for OrientationAsk {
+    type Answer = OrientationEdit;
+
+    fn answer(&self) -> OrientationEdit { orientation_edit(self.0) }
+
+    fn question(&self) -> ModeQuestion<W> { ModeQuestion::Orientation(*self) }
+
+    fn choice(answer: &OrientationEdit) -> ModeChoice<W> { ModeChoice::Orientation(*answer) }
+
+    fn of(&self, choice: ModeChoice<W>) -> Option<OrientationEdit> {
+        match choice {
+            ModeChoice::Orientation(answer) => Some(answer),
+            _ => None,
+        }
+    }
+}
+
+impl<W: Clone + std::fmt::Debug + PartialEq> ModeAsk<W> for ToggledAsk<W> {
+    type Answer = Toggled<W>;
+
+    fn answer(&self) -> Toggled<W> { toggled(self.0.clone()) }
+
+    fn question(&self) -> ModeQuestion<W> { ModeQuestion::Toggled(self.clone()) }
+
+    fn choice(answer: &Toggled<W>) -> ModeChoice<W> {
+        ModeChoice::Toggled(match answer {
+            Toggled::Raise(_) => ToggledWord::Raise,
+            Toggled::Next => ToggledWord::Next,
+        })
+    }
+
+    /// The windows raised are the ask's own: the engine puts them back.
+    fn of(&self, choice: ModeChoice<W>) -> Option<Toggled<W>> {
+        match choice {
+            ModeChoice::Toggled(ToggledWord::Raise) => Some(Toggled::Raise(self.0.clone())),
+            ModeChoice::Toggled(ToggledWord::Next) => Some(Toggled::Next),
+            _ => None,
+        }
+    }
+}
+
+impl<W: Copy + std::fmt::Debug + PartialEq> ModeAsk<W> for RefocusAsk<W> {
+    type Answer = Selection<W>;
+
+    fn answer(&self) -> Selection<W> { refocus(&self.raised, self.selected) }
+
+    fn question(&self) -> ModeQuestion<W> { ModeQuestion::Refocus(self.clone()) }
+
+    fn choice(answer: &Selection<W>) -> ModeChoice<W> { ModeChoice::Refocus(*answer) }
+
+    fn of(&self, choice: ModeChoice<W>) -> Option<Selection<W>> {
+        match choice {
+            ModeChoice::Refocus(answer) => Some(answer),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
