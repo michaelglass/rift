@@ -1798,15 +1798,46 @@ fn budget(var: &str, default: usize) -> usize {
     std::env::var(var).ok().and_then(|value| value.parse().ok()).unwrap_or(default)
 }
 
+/// The seeds this run takes: all `cases`, or one shard's range of them (`RIFT_FUZZ_SHARD=i/n`,
+/// shard `i` of `n` counted from 0), so a full budget can run as `n` processes. Shards split the
+/// same seeds, so together they run exactly what one process would: a seed's failure is found by
+/// the shard holding it, which then looks past it as one process would.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Shard {
+    index: u64,
+    of: u64,
+}
+
+impl Shard {
+    fn from_env() -> Self {
+        match std::env::var("RIFT_FUZZ_SHARD") {
+            Err(_) => Shard { index: 0, of: 1 },
+            Ok(value) => {
+                let (index, of) = value
+                    .split_once('/')
+                    .and_then(|(i, n)| Some((i.parse().ok()?, n.parse().ok()?)))
+                    .filter(|&(i, n)| n > 0 && i < n)
+                    .unwrap_or_else(|| panic!("RIFT_FUZZ_SHARD is i/n with i < n, not {value:?}"));
+                Shard { index, of }
+            }
+        }
+    }
+
+    /// This shard's seeds of `cases`.
+    fn seeds(self, cases: u64) -> std::ops::Range<u64> {
+        cases * self.index / self.of..cases * (self.index + 1) / self.of
+    }
+}
+
 /// Runs the seeds and returns one shrunk failure per signature, ordered by signature. Each
 /// round looks past every signature found so far, until a round finds nothing new.
-fn fuzz(cases: usize, len: usize) -> BTreeMap<Signature, Finding> {
+fn fuzz(seeds: std::ops::Range<u64>, len: usize) -> BTreeMap<Signature, Finding> {
     let quiet = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let mut found: BTreeMap<Signature, Finding> = BTreeMap::new();
     loop {
         let past: Vec<Signature> = found.keys().copied().collect();
-        for seed in 0..cases as u64 {
+        for seed in seeds.clone() {
             let setup = Setup::of(seed);
             let steps = generate(seed, len);
             if let Err(violation) = execute(setup, &steps, &past) {
@@ -1841,19 +1872,41 @@ fn describe(found: &BTreeMap<Signature, Finding>) -> String {
         .collect()
 }
 
+/// Shards split the seeds: every seed in exactly one shard, in order, for any count.
+#[test]
+fn fuzz_shards_split_the_seeds_exactly() {
+    for (cases, of) in [(2000, 4), (200, 3), (7, 4), (3, 4)] {
+        let ranges: Vec<_> = (0..of).map(|index| Shard { index, of }.seeds(cases)).collect();
+        let seeds: Vec<u64> = ranges.iter().flat_map(|r| r.clone()).collect();
+        assert_eq!(
+            seeds,
+            (0..cases).collect::<Vec<_>>(),
+            "{cases} cases in {of} shards"
+        );
+    }
+    assert_eq!(Shard { index: 0, of: 1 }.seeds(200), 0..200);
+}
+
 #[test]
 fn drag_invariants_hold_across_interleavings() {
-    let found = fuzz(budget("RIFT_FUZZ_CASES", 200), budget("RIFT_FUZZ_STEPS", 30));
+    let shard = Shard::from_env();
+    let seeds = shard.seeds(budget("RIFT_FUZZ_CASES", 200) as u64);
+    let found = fuzz(seeds.clone(), budget("RIFT_FUZZ_STEPS", 30));
     let unknown: BTreeMap<_, _> = found
         .iter()
         .filter(|(signature, _)| !KNOWN.contains(signature))
         .map(|(k, v)| (*k, v.clone()))
         .collect();
     let fixed: Vec<_> = KNOWN.iter().filter(|signature| !found.contains_key(signature)).collect();
-    eprintln!("fuzz: {} signature(s) found{}", found.len(), describe(&found));
+    let shard = format!("shard {} of {} (seeds {seeds:?})", shard.index, shard.of);
+    eprintln!(
+        "fuzz: {shard}: {} signature(s) found{}",
+        found.len(),
+        describe(&found)
+    );
     assert!(
         unknown.is_empty(),
-        "new failure signature(s):{}",
+        "{shard}: new failure signature(s):{}",
         describe(&unknown)
     );
     // A known signature that no longer reproduces at the default budget may be fixed: say so,

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The check runs. `roc/check.sh` (`mise run check`) is the full run, the publish gate: fmt,
 # `cargo check --locked` with and without `roc-core`, every test (the workspace, the lib with
-# `roc-core`, the Roc crate's differentials, rift-core), the drag fuzzer at 2000 x 40 both ways,
+# `roc-core`, the Roc crate's differentials, rift-core), the drag fuzzer at 2000 x 40 both ways (four shards each),
 # and clippy with `roc-core`, gated: a warning not in roc/clippy-baseline.txt fails it, and so does
 # one the baseline lists that is gone (shrink the baseline in the same commit). `roc/check.sh fast` (`mise run check-fast`) is the inner loop: fmt,
 # the `roc-core` check, the lib with `roc-core`, rift-core-roc and rift-core, each drawn test cut
@@ -48,8 +48,10 @@ FAST_CUTS=(
     RIFT_ENGINE_DISPLAY_CASES=2000 # rift-core-roc: the engine's display choices (20,000)
     RIFT_SESSION_ROUNDS=40     # rift-core-roc: the session (200)
 )
-# The full run's fuzzer budget.
+# The full run's fuzzer budget, run as FUZZ_SHARDS processes per build: the same seeds, split by
+# range (RIFT_FUZZ_SHARD), since one 2000 x 40 run was the longest test of the check.
 FUZZ=(RIFT_FUZZ_CASES=2000 RIFT_FUZZ_STEPS=40)
+FUZZ_SHARDS=4
 
 roc/bump.sh --warn-if-stale
 
@@ -153,8 +155,12 @@ if [ "$mode" = full ]; then
     spawn core-roc cargo nextest run -p rift-core-roc --features roc --no-fail-fast
     # The rest of the workspace (rift-core, rift-protocol, the binaries, settings_native).
     spawn workspace cargo nextest run --workspace --no-fail-fast -E 'not (package(rift-wm) & kind(lib))'
-    spawn fuzz-plain env "${FUZZ[@]}" "$lib" drag_invariants_hold_across_interleavings
-    spawn fuzz-roc env "${FUZZ[@]}" "$lib_roc" drag_invariants_hold_across_interleavings
+    for ((shard = 0; shard < FUZZ_SHARDS; shard++)); do
+        spawn "fuzz-plain-$shard" env "${FUZZ[@]}" RIFT_FUZZ_SHARD="$shard/$FUZZ_SHARDS" \
+            "$lib" drag_invariants_hold_across_interleavings
+        spawn "fuzz-roc-$shard" env "${FUZZ[@]}" RIFT_FUZZ_SHARD="$shard/$FUZZ_SHARDS" \
+            "$lib_roc" drag_invariants_hold_across_interleavings
+    done
     spawn clippy clippy_gate
 else
     spawn lib-roc env "${FAST_CUTS[@]}" "$lib_roc"
