@@ -43,8 +43,8 @@ EngineModes := [].{
 			_ => False
 		}
 
-	## Into or out of the floating mode every mark goes and every window rejoins, the selection
-	## with them; otherwise the floating windows stay out, the selection too if it is one.
+	## Into or out of the floating mode every mark goes and every window rejoins; otherwise the
+	## floating windows (never the layout's own) stay out. The selection is restored.
 	mode_switch : SwitchFactsWire -> ModeSwitchWire
 	mode_switch = |facts|
 		if same_mode(facts.current, facts.desired) {
@@ -54,27 +54,22 @@ EngineModes := [].{
 				Unselected(windows) => { windows, selected: Nothing }
 				Selected(laid) => { windows: laid.before.append(laid.selected).concat(laid.after), selected: Some(laid.selected) }
 			}
-			order = parts.windows.concat(facts.unlaid)
 			arrival = match facts.desired {
 				Floating => Spread
 				Scrolling => Scrolling(facts.widths)
 				_ => Tiled
 			}
+			selection : SelectionWire
+			selection = match parts.selected {
+				Some(w) => Restore(w)
+				Nothing => Fresh
+			}
 			if is_floating_mode(facts.current) or is_floating_mode(facts.desired) {
-				selection : SelectionWire
-				selection = match parts.selected {
-					Some(w) => Restore(w)
-					Nothing => Fresh
-				}
+				order = parts.windows.concat(facts.unlaid)
 				Switch({ unfloat: Cleared(order), rejoin: order, arrival, selection })
 			} else {
-				floating = |w| facts.floating.contains(w)
-				selection : SelectionWire
-				selection = match parts.selected {
-					Some(w) => if floating(w) Fresh else Restore(w)
-					Nothing => Fresh
-				}
-				Switch({ unfloat: Kept, rejoin: order.keep_if(|w| !floating(w)), arrival, selection })
+				tiled = facts.unlaid.keep_if(|w| !facts.floating.contains(w))
+				Switch({ unfloat: Kept, rejoin: parts.windows.concat(tiled), arrival, selection })
 			}
 		}
 

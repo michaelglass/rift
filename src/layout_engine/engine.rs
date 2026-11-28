@@ -926,10 +926,14 @@ impl LayoutEngine {
                 .filter(|wid| !laid_out.contains(wid))
                 .collect();
             unlaid.sort();
-            let floating = (laid_out.iter().chain(&unlaid))
-                .copied()
-                .filter(|wid| self.floats.is_floating(*wid))
-                .collect();
+            // No layout holds a floating window: every path that floats one takes it out of its
+            // tree (docs/roc-fork.md, the floating toggle's fix).
+            debug_assert!(
+                !laid_out.iter().any(|w| self.floats.is_floating(*w)),
+                "a layout holds no floating window"
+            );
+            let floating =
+                unlaid.iter().copied().filter(|wid| self.floats.is_floating(*wid)).collect();
             SwitchFacts {
                 current: core_mode(workspace.layout_mode),
                 desired: core_mode(mode),
@@ -5313,7 +5317,7 @@ mod tests {
                 after: vec![],
             },
             unlaid: vec![c],
-            floating: vec![b],
+            floating: vec![c],
             widths: Widths::Free,
         };
         assert_eq!(
@@ -5324,9 +5328,9 @@ mod tests {
             LayoutEngine::moding(&facts(Mode::Bsp, Mode::Scrolling)),
             ModeSwitch::Switch(SwitchPlan {
                 unfloat: Unfloat::Kept,
-                rejoin: vec![a, c],
+                rejoin: vec![a, b],
                 arrival: Arrival::Scrolling(Widths::Free),
-                selection: Selection::Fresh,
+                selection: Selection::Restore(b),
             })
         );
         assert_eq!(

@@ -49,7 +49,8 @@ impl<W: Copy> Laid<W> {
 
 /// A mode switch's facts: the workspace's mode and the one asked for, its windows (those its
 /// layout shows, in the layout's order, with its selection; then those it does not, in id order),
-/// which of them are floating, and the width setting.
+/// which of those it does not show are floating (a layout holds no floating window), and the width
+/// setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwitchFacts<W> {
     pub current: Mode,
@@ -109,34 +110,29 @@ pub enum ModeSwitch<W> {
 }
 
 /// A workspace switching from `current` to `desired`: unchanged if they are the same. Into or out
-/// of the floating mode, every window's floating mark goes and all of them rejoin, the selection
-/// with them; otherwise the floating windows stay out, and the selection is restored only if it is
-/// not one of them.
+/// of the floating mode, every window's floating mark goes and all of them rejoin; otherwise the
+/// floating windows stay out. The old selection, one of the layout's own windows and so never
+/// floating, is restored.
 pub fn mode_switch<W: Copy + PartialEq>(facts: SwitchFacts<W>) -> ModeSwitch<W> {
     if facts.current == facts.desired {
         return ModeSwitch::Unchanged;
     }
     let (laid_out, selected) = facts.laid_out.into_parts();
-    let order: Vec<W> = laid_out.into_iter().chain(facts.unlaid).collect();
     let floating_mode = facts.current == Mode::Floating || facts.desired == Mode::Floating;
-    let restore = |w| Selection::Restore(w);
-    let (unfloat, rejoin, selection) = if floating_mode {
-        let selection = selected.map_or(Selection::Fresh, restore);
-        (Unfloat::Cleared(order.clone()), order, selection)
+    let (unfloat, rejoin) = if floating_mode {
+        let order: Vec<W> = laid_out.into_iter().chain(facts.unlaid).collect();
+        (Unfloat::Cleared(order.clone()), order)
     } else {
         let floating = facts.floating;
-        let rejoin = order.into_iter().filter(|w| !floating.contains(w)).collect();
-        let selection = match selected {
-            Some(w) if !floating.contains(&w) => Selection::Restore(w),
-            _ => Selection::Fresh,
-        };
-        (Unfloat::Kept, rejoin, selection)
+        let tiled = facts.unlaid.into_iter().filter(|w| !floating.contains(w));
+        (Unfloat::Kept, laid_out.into_iter().chain(tiled).collect())
     };
     let arrival = match facts.desired {
         Mode::Floating => Arrival::Spread,
         Mode::Scrolling => Arrival::Scrolling(facts.widths),
         Mode::Traditional | Mode::Bsp | Mode::Stack | Mode::MasterStack => Arrival::Tiled,
     };
+    let selection = selected.map_or(Selection::Fresh, Selection::Restore);
     ModeSwitch::Switch(SwitchPlan {
         unfloat,
         rejoin,
@@ -492,7 +488,7 @@ mod tests {
                 after: vec![],
             },
             unlaid: vec![2, 5],
-            floating: vec![1, 5],
+            floating: vec![5],
             widths: Widths::Preserve,
         }
     }
@@ -514,28 +510,24 @@ mod tests {
     }
 
     #[test]
-    fn between_tiling_modes_the_floating_windows_stay_out_and_lose_the_selection() {
+    fn between_tiling_modes_the_floating_windows_stay_out_and_the_selection_is_restored() {
         assert_eq!(
             mode_switch(facts(Mode::Bsp, Mode::Traditional)),
             ModeSwitch::Switch(SwitchPlan {
                 unfloat: Unfloat::Kept,
-                rejoin: vec![3, 2],
+                rejoin: vec![3, 1, 2],
                 arrival: Arrival::Tiled,
-                selection: Selection::Fresh,
+                selection: Selection::Restore(1),
             })
         );
-        let tiled = SwitchFacts {
-            laid_out: Laid::Selected {
-                before: vec![],
-                selected: 3,
-                after: vec![1],
-            },
+        let unselected = SwitchFacts {
+            laid_out: Laid::Unselected(vec![3, 1]),
             ..facts(Mode::Bsp, Mode::Stack)
         };
-        let ModeSwitch::Switch(plan) = mode_switch(tiled) else {
+        let ModeSwitch::Switch(plan) = mode_switch(unselected) else {
             panic!("a switch")
         };
-        assert_eq!(plan.selection, Selection::Restore(3));
+        assert_eq!(plan.selection, Selection::Fresh);
     }
 
     #[test]

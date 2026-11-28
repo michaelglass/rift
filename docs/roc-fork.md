@@ -1574,6 +1574,15 @@ a requested frame is stored there, centred on that workspace's display.
 - Fix: this commit on `rearch/roc-next` ("engine: a window floated from another display's command
   leaves its own tree"); upstream's version removes from `workspace_for_window(wid)`'s layout.
 
+**A layout holds no floating window, so the switch's facts cannot say one does.** With the toggle
+fixed, no path marks a window floating and leaves it in a tree (a probe asserting so held across
+lib, roc-lib and the fuzzer). So the tiling-to-tiling switch's check of the selection against the
+floating windows was for a state that no longer occurs. `SwitchFacts::floating` now names only the
+floating windows among those the layout does not show; the selection, one of the layout's own,
+is restored in every switch; the engine keeps a `debug_assert!` naming the invariant (live in the
+tests and the fuzzer, never a crash in a running Rift). Plants 3/3 (the selection never restored;
+floating windows rejoining a tiling mode, in the Rust core and in Roc).
+
 ### Follow-ups (named, not scheduled)
 
 - **The listing's Space as a type, not a convention.** Several engine paths

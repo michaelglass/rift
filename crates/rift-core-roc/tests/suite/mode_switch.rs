@@ -1,6 +1,6 @@
 //! The layout engine's mode and restructuring choices (`rift_core::mode_switch::choose_mode`):
 //! the Roc core answers random questions as the Rust core does: switches between every pair of
-//! modes (the same one too), with selections tiled and floating, settings changes, and the
+//! modes (the same one too), with floating windows outside the layout, settings changes, and the
 //! orientation and stack toggles.
 
 use rift_core::mode_switch::{
@@ -61,9 +61,8 @@ impl Rng {
             let selected = laid.pop().expect("a window at the selection");
             Laid::Selected { before: laid, selected, after }
         };
-        let (order, _) = laid_out.clone().into_parts();
-        let floating =
-            order.iter().chain(&unlaid).copied().filter(|_| self.below(3) == 0).collect();
+        // A layout holds no floating window: only the windows it does not show can float.
+        let floating = unlaid.iter().copied().filter(|_| self.below(2) == 0).collect();
         SwitchFacts {
             current,
             desired,
