@@ -146,7 +146,6 @@
 1	clippy::needless_borrow	src/layout_engine/engine/persistence/restore.rs	fn restore_layout
 1	clippy::needless_borrow	src/model/virtual_workspace.rs	fn step_workspace<'c>
 1	clippy::needless_lifetimes	src/sys/window_server.rs	fn advance<'a>
-2	clippy::needless_return	src/layout_engine/engine.rs	fn handle_command
 1	clippy::needless_return	src/sys/screen.rs	fn set_active_menu_bar_display_uuid
 1	clippy::needless_return	src/sys/window_server.rs	fn get_window_with_transient
 1	clippy::needless_update	src/model/virtual_workspace.rs	fn shared_catalog_resolution_retains_dormant_positions_and_unique_names

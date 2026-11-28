@@ -1570,6 +1570,9 @@ a requested frame is stored there, centred on that workspace's display.
 `add_floating` regardless).
 - One line: "Toggling floating from another display's command leaves the window in its tiled tree
   while it floats."
+- **Not reproduced through the reactor.** The test drives the engine with the command's Space and
+  the focused window's apart; that the reactor parts them (the active display moving to another
+  display's desktop or an unmanaged app, with no `WindowFocused`) is read from the code, not run.
 - Test: `a_window_floated_from_another_displays_command_leaves_its_own_tree`.
 - Fix: this commit on `rearch/roc-next` ("engine: a window floated from another display's command
   leaves its own tree"); upstream's version removes from `workspace_for_window(wid)`'s layout.

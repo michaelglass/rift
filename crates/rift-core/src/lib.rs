@@ -24,6 +24,7 @@ pub mod placement;
 pub mod plain;
 pub mod pointer;
 pub mod reconciler;
+pub mod routing;
 pub mod slot_table;
 pub mod topology;
 pub mod workspaces;

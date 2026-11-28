@@ -1,0 +1,656 @@
+//! Which route a layout command takes, from facts: each kind of command has its own route type,
+//! holding only the outcomes that kind can have and the refusals it can meet, each named for what
+//! is wrong. The engine carries the route out with the command's own payloads (windows, directions,
+//! amounts), which never cross.
+
+use crate::floats::FullscreenKind;
+use crate::mode_switch::Mode;
+
+/// A layout command's kind, without its payload (the protocol's `LayoutCommand`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandKind {
+    NextWindow,
+    PrevWindow,
+    MoveFocus,
+    Ascend,
+    Descend,
+    MoveNode,
+    JoinWindow,
+    ConsumeOrExpelWindow,
+    ToggleStack,
+    ToggleOrientation,
+    Balance,
+    UnjoinWindows,
+    ToggleFocusFloating,
+    ToggleWindowFloating,
+    ToggleWindowFloatingWithOptions,
+    ToggleFullscreen,
+    ToggleFullscreenWithinGaps,
+    ResizeWindowGrow,
+    ResizeWindowShrink,
+    ResizeWindowBy,
+    ScrollStrip,
+    SnapStrip,
+    SwitchPresetColumnWidth,
+    CenterSelection,
+    NextWorkspace,
+    PrevWorkspace,
+    SwitchToWorkspace,
+    MoveWindowToWorkspace,
+    SetWorkspaceLayout,
+    CreateWorkspace,
+    SwitchToLastWorkspace,
+    SwapWindows,
+    MoveStackTab,
+    AdjustMasterRatio,
+    AdjustMasterCount,
+    PromoteToMaster,
+    SwapMasterStack,
+    RotateMasterStackNext,
+    RotateMasterStackPrev,
+}
+
+/// Whether a command forgets the command Space's workspace's remembered native layout before it
+/// runs (it edits the layout, so the remembered one is stale), whatever route it then takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forget {
+    Workspace,
+    Keep,
+}
+
+/// A command that edits the layout forgets the remembered native layout; one that moves focus or
+/// the view, switches workspaces, or forgets for itself (a stack tab names its own window; a
+/// rotation forgets only when it changed something) keeps it. Refused commands included: the
+/// forgetting comes first.
+pub fn forgets(kind: CommandKind) -> Forget {
+    use CommandKind as K;
+    match kind {
+        K::NextWindow
+        | K::PrevWindow
+        | K::MoveFocus
+        | K::ToggleFocusFloating
+        | K::Ascend
+        | K::Descend
+        | K::ScrollStrip
+        | K::MoveStackTab
+        | K::NextWorkspace
+        | K::PrevWorkspace
+        | K::SwitchToWorkspace
+        | K::SwitchToLastWorkspace
+        | K::CreateWorkspace
+        | K::SetWorkspaceLayout
+        | K::SnapStrip
+        | K::CenterSelection
+        | K::RotateMasterStackNext
+        | K::RotateMasterStackPrev => Forget::Keep,
+        K::MoveNode
+        | K::JoinWindow
+        | K::ConsumeOrExpelWindow
+        | K::ToggleStack
+        | K::ToggleOrientation
+        | K::Balance
+        | K::UnjoinWindows
+        | K::ToggleWindowFloating
+        | K::ToggleWindowFloatingWithOptions
+        | K::ToggleFullscreen
+        | K::ToggleFullscreenWithinGaps
+        | K::ResizeWindowGrow
+        | K::ResizeWindowShrink
+        | K::ResizeWindowBy
+        | K::SwitchPresetColumnWidth
+        | K::MoveWindowToWorkspace
+        | K::SwapWindows
+        | K::AdjustMasterRatio
+        | K::AdjustMasterCount
+        | K::PromoteToMaster
+        | K::SwapMasterStack => Forget::Workspace,
+    }
+}
+
+/// Whether a command ends a run of strip scrolls toward a workspace switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scroll {
+    /// A strip scroll carries the run on.
+    Carry,
+    /// Any other command ends it.
+    Reset,
+}
+
+pub fn scroll(kind: CommandKind) -> Scroll {
+    match kind {
+        CommandKind::ScrollStrip => Scroll::Carry,
+        _ => Scroll::Reset,
+    }
+}
+
+/// The focused window, as routing reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus<W> {
+    Unfocused,
+    Floating(W),
+    Tiled(W),
+}
+
+/// Where a command acts: the command's Space, the workspace it shows and that workspace's layout.
+/// `L` is the engine's own handle on the layout found (it never crosses to a Roc core: a route
+/// that acts hands it back).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place<L> {
+    NoCommandSpace,
+    SpaceShowsNoWorkspace,
+    WorkspaceHasNoLayout,
+    /// The layout, of the workspace's mode.
+    Layout(Mode, L),
+}
+
+/// Why a command that needs a layout to act on has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placeless {
+    NoCommandSpace,
+    SpaceShowsNoWorkspace,
+    WorkspaceHasNoLayout,
+}
+
+fn layout<L>(place: Place<L>) -> Result<(Mode, L), Placeless> {
+    match place {
+        Place::NoCommandSpace => Err(Placeless::NoCommandSpace),
+        Place::SpaceShowsNoWorkspace => Err(Placeless::SpaceShowsNoWorkspace),
+        Place::WorkspaceHasNoLayout => Err(Placeless::WorkspaceHasNoLayout),
+        Place::Layout(mode, at) => Ok((mode, at)),
+    }
+}
+
+/// A command that only needs a layout to act on (a swap, a focus move, a node move, a group edit,
+/// the stack and orientation toggles).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placed<L> {
+    Act(L),
+    Refused(Placeless),
+}
+
+pub fn placed<L>(place: Place<L>) -> Placed<L> {
+    match layout(place) {
+        Ok((_, at)) => Placed::Act(at),
+        Err(why) => Placed::Refused(why),
+    }
+}
+
+/// Whether the command Space's workspace is in the floating mode (its windows float already).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceMode {
+    Floating,
+    Tiling,
+}
+
+/// A floating toggle's route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToggleFloat<W> {
+    /// The focused window floats, leaving its tree.
+    Float(W),
+    /// The focused floating window rejoins a tree.
+    Unfloat(W),
+    Refused(ToggleFloatRefusal),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToggleFloatRefusal {
+    /// The workspace is in the floating mode: every window floats already.
+    WorkspaceIsFloatingMode,
+    Unfocused,
+}
+
+/// A floating toggle: refused in the floating mode or with no focus; else the focused window
+/// floats, or rejoins a tree if it floats already.
+pub fn toggle_float<W>(mode: SpaceMode, focus: Focus<W>) -> ToggleFloat<W> {
+    match (mode, focus) {
+        (SpaceMode::Floating, _) => {
+            ToggleFloat::Refused(ToggleFloatRefusal::WorkspaceIsFloatingMode)
+        }
+        (SpaceMode::Tiling, Focus::Unfocused) => {
+            ToggleFloat::Refused(ToggleFloatRefusal::Unfocused)
+        }
+        (SpaceMode::Tiling, Focus::Floating(w)) => ToggleFloat::Unfloat(w),
+        (SpaceMode::Tiling, Focus::Tiled(w)) => ToggleFloat::Float(w),
+    }
+}
+
+/// The focus, as a fullscreen command reads it: a floating window is fullscreened by the floats
+/// (and has a fullscreen of its own now, or none), anything else by the layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullscreenFocus<W> {
+    Floating(W, Option<FullscreenKind>),
+    NotFloating,
+}
+
+/// What a fullscreen command does to a focused floating window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloatingFullscreen {
+    /// It was not fullscreen: its frame is saved, then it takes the kind asked for.
+    Enter,
+    /// It was fullscreen of the kind asked for: it leaves.
+    Leave,
+    /// It was fullscreen of the other kind: it takes this one (its saved frame kept).
+    Switch,
+}
+
+/// A fullscreen command's route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fullscreen<W, L> {
+    Floating(W, FloatingFullscreen),
+    /// The layout fullscreens its selection.
+    Tiled(L),
+    Refused(Placeless),
+}
+
+/// A fullscreen command of kind `asked`: a floating focus is fullscreened by the floats wherever
+/// the command came from; anything else by the layout, which needs one.
+pub fn fullscreen<W, L>(
+    focus: FullscreenFocus<W>,
+    asked: FullscreenKind,
+    place: Place<L>,
+) -> Fullscreen<W, L> {
+    match focus {
+        FullscreenFocus::Floating(w, None) => Fullscreen::Floating(w, FloatingFullscreen::Enter),
+        FullscreenFocus::Floating(w, Some(now)) if now == asked => {
+            Fullscreen::Floating(w, FloatingFullscreen::Leave)
+        }
+        FullscreenFocus::Floating(w, Some(_)) => {
+            Fullscreen::Floating(w, FloatingFullscreen::Switch)
+        }
+        FullscreenFocus::NotFloating => match layout(place) {
+            Ok((_, at)) => Fullscreen::Tiled(at),
+            Err(why) => Fullscreen::Refused(why),
+        },
+    }
+}
+
+/// A focus-floating toggle's route: from a floating focus to the tiled windows, else to the
+/// floating ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusFloating<L> {
+    ToTiled(L),
+    ToFloating(L),
+    Refused(Placeless),
+}
+
+pub fn focus_floating<W, L>(focus: Focus<W>, place: Place<L>) -> FocusFloating<L> {
+    match (layout(place), focus) {
+        (Err(why), _) => FocusFloating::Refused(why),
+        (Ok((_, at)), Focus::Floating(_)) => FocusFloating::ToTiled(at),
+        (Ok((_, at)), Focus::Tiled(_) | Focus::Unfocused) => FocusFloating::ToFloating(at),
+    }
+}
+
+/// The window a focus-floating toggle focuses: the side's selection, else the last of the windows
+/// it raises (which then is not raised again).
+pub fn focus_floating_target<W: Copy>(
+    mut raised: Vec<W>,
+    selection: Option<W>,
+) -> (Vec<W>, Option<W>) {
+    let focus = selection.or_else(|| raised.pop());
+    (raised, focus)
+}
+
+/// The windows a window cycle runs through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Among {
+    /// A floating-mode layout's own cycle order.
+    FloatingLayout,
+    /// The workspace's floating windows, the focus being one.
+    FloatingWindows,
+    /// The layout's visible windows.
+    Visible,
+}
+
+/// A window cycle's route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cycle<L> {
+    Among(Among, L),
+    Refused(Placeless),
+}
+
+pub fn cycle<W, L>(focus: Focus<W>, place: Place<L>) -> Cycle<L> {
+    match (layout(place), focus) {
+        (Err(why), _) => Cycle::Refused(why),
+        (Ok((Mode::Floating, at)), _) => Cycle::Among(Among::FloatingLayout, at),
+        (Ok((_, at)), Focus::Floating(_)) => Cycle::Among(Among::FloatingWindows, at),
+        (Ok((_, at)), Focus::Tiled(_) | Focus::Unfocused) => Cycle::Among(Among::Visible, at),
+    }
+}
+
+/// The window a cycle moves to: the one after (or before) the focus among `windows`, wrapping;
+/// with the focus not among them, the selection if it is, else the first.
+pub fn next_in_cycle<W: Copy + PartialEq>(
+    windows: &[W],
+    focused: Option<W>,
+    selected: Option<W>,
+    forward: bool,
+) -> Option<W> {
+    match windows.iter().position(|&w| Some(w) == focused) {
+        Some(at) => {
+            let n = windows.len();
+            Some(
+                windows[if forward {
+                    (at + 1) % n
+                } else {
+                    (at + n - 1) % n
+                }],
+            )
+        }
+        None => selected.filter(|w| windows.contains(w)).or_else(|| windows.first().copied()),
+    }
+}
+
+/// A selection move up or down the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectCommand {
+    Ascend,
+    Descend,
+}
+
+/// Why a command about the focused tiled window does not act.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TiledRefusal {
+    Placeless(Placeless),
+    /// The focus floats: the layout's tree does not hold it.
+    FocusIsFloating,
+}
+
+/// A selection move's route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Select<L> {
+    Ascend(L),
+    Descend(L),
+    Refused(TiledRefusal),
+}
+
+/// A selection move: descending always acts; ascending is refused while the focus floats.
+pub fn select<W, L>(command: SelectCommand, focus: Focus<W>, place: Place<L>) -> Select<L> {
+    match (layout(place), command, focus) {
+        (Err(why), _, _) => Select::Refused(TiledRefusal::Placeless(why)),
+        (Ok((_, at)), SelectCommand::Descend, _) => Select::Descend(at),
+        (Ok(_), SelectCommand::Ascend, Focus::Floating(_)) => {
+            Select::Refused(TiledRefusal::FocusIsFloating)
+        }
+        (Ok((_, at)), SelectCommand::Ascend, Focus::Tiled(_) | Focus::Unfocused) => {
+            Select::Ascend(at)
+        }
+    }
+}
+
+/// A resize's route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resize<L> {
+    Resize(L),
+    Refused(TiledRefusal),
+}
+
+/// A resize: refused while the focus floats.
+pub fn resize<W, L>(focus: Focus<W>, place: Place<L>) -> Resize<L> {
+    match (layout(place), focus) {
+        (Err(why), _) => Resize::Refused(TiledRefusal::Placeless(why)),
+        (Ok(_), Focus::Floating(_)) => Resize::Refused(TiledRefusal::FocusIsFloating),
+        (Ok((_, at)), Focus::Tiled(_) | Focus::Unfocused) => Resize::Resize(at),
+    }
+}
+
+/// Why a command for one layout mode does not act.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModeRefusal {
+    Placeless(Placeless),
+    /// The layout is of another mode than the command's.
+    LayoutIsAnotherMode,
+}
+
+/// A command for one mode's layout (the master-stack commands, the strip commands): it acts only
+/// on a layout of that mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModeCommand<L> {
+    Act(L),
+    Refused(ModeRefusal),
+}
+
+pub fn mode_command<L>(of: Mode, place: Place<L>) -> ModeCommand<L> {
+    match layout(place) {
+        Err(why) => ModeCommand::Refused(ModeRefusal::Placeless(why)),
+        Ok((mode, at)) if mode == of => ModeCommand::Act(at),
+        Ok(_) => ModeCommand::Refused(ModeRefusal::LayoutIsAnotherMode),
+    }
+}
+
+/// Whether a node move that did not move within its layout spills its selection onto the next
+/// display's workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spill {
+    /// It moved within the layout, or there is no display that way.
+    Stay,
+    /// The selection's windows go to the next display, in their order or reversed.
+    Spill(Order),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    AsIs,
+    /// A traditional layout prepends what it takes, so a move right or down reverses the windows
+    /// to keep their order.
+    Reversed,
+}
+
+/// The direction of a node move, as the spill reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Toward {
+    /// Left or up.
+    Start,
+    /// Right or down.
+    End,
+}
+
+/// A node move: whether it `moved` within its layout, and the mode of the next display's workspace
+/// that way (none without one).
+pub fn spill(moved: bool, next: Option<Mode>, toward: Toward) -> Spill {
+    match (moved, next) {
+        (true, _) | (false, None) => Spill::Stay,
+        (false, Some(Mode::Traditional)) if toward == Toward::End => Spill::Spill(Order::Reversed),
+        (false, Some(_)) => Spill::Spill(Order::AsIs),
+    }
+}
+
+/// A strip scroll that ran past the strip's end: whether the run so far reaches the workspace
+/// switch threshold.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Boundary {
+    /// The run reaches the threshold: the boundary is hit, and the run ends.
+    Hit,
+    /// The run goes on, this far.
+    Running(f64),
+}
+
+/// A scroll's `excess` past the strip's end, added to the run it continues (`run`, the same strip
+/// and direction's run so far; none for a new one), against `threshold`.
+pub fn boundary(run: Option<f64>, excess: f64, threshold: f64) -> Boundary {
+    let accumulated = run.map_or(excess, |run| run + excess);
+    if accumulated >= threshold {
+        Boundary::Hit
+    } else {
+        Boundary::Running(accumulated)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LAYOUT: Place<u8> = Place::Layout(Mode::Bsp, 7);
+    const TILED: Focus<u32> = Focus::Tiled(1);
+    const FLOATING: Focus<u32> = Focus::Floating(1);
+    const UNFOCUSED: Focus<u32> = Focus::Unfocused;
+
+    #[test]
+    fn layout_edits_forget_and_only_strip_scrolls_carry_the_run() {
+        assert_eq!(forgets(CommandKind::ResizeWindowGrow), Forget::Workspace);
+        assert_eq!(forgets(CommandKind::ToggleWindowFloating), Forget::Workspace);
+        assert_eq!(forgets(CommandKind::MoveFocus), Forget::Keep);
+        assert_eq!(forgets(CommandKind::RotateMasterStackNext), Forget::Keep);
+        assert_eq!(scroll(CommandKind::ScrollStrip), Scroll::Carry);
+        assert_eq!(scroll(CommandKind::SnapStrip), Scroll::Reset);
+    }
+
+    #[test]
+    fn a_command_needing_a_layout_names_what_is_missing() {
+        assert_eq!(placed(LAYOUT), Placed::Act(7));
+        assert_eq!(
+            placed(Place::<u8>::NoCommandSpace),
+            Placed::Refused(Placeless::NoCommandSpace)
+        );
+        assert_eq!(
+            placed(Place::<u8>::SpaceShowsNoWorkspace),
+            Placed::Refused(Placeless::SpaceShowsNoWorkspace)
+        );
+        assert_eq!(
+            placed(Place::<u8>::WorkspaceHasNoLayout),
+            Placed::Refused(Placeless::WorkspaceHasNoLayout)
+        );
+    }
+
+    #[test]
+    fn the_floating_toggle_floats_unfloats_or_says_why_not() {
+        use ToggleFloatRefusal::*;
+        assert_eq!(
+            toggle_float(SpaceMode::Floating, TILED),
+            ToggleFloat::Refused(WorkspaceIsFloatingMode)
+        );
+        assert_eq!(
+            toggle_float(SpaceMode::Tiling, UNFOCUSED),
+            ToggleFloat::Refused(Unfocused)
+        );
+        assert_eq!(
+            toggle_float(SpaceMode::Tiling, FLOATING),
+            ToggleFloat::Unfloat(1)
+        );
+        assert_eq!(toggle_float(SpaceMode::Tiling, TILED), ToggleFloat::Float(1));
+    }
+
+    #[test]
+    fn a_floating_focus_is_fullscreened_by_the_floats_anywhere() {
+        use FullscreenKind::{Full, WithinGaps};
+        let floating = |now| {
+            fullscreen(
+                FullscreenFocus::Floating(1u32, now),
+                Full,
+                Place::<u8>::NoCommandSpace,
+            )
+        };
+        assert_eq!(
+            floating(None),
+            Fullscreen::Floating(1, FloatingFullscreen::Enter)
+        );
+        assert_eq!(
+            floating(Some(Full)),
+            Fullscreen::Floating(1, FloatingFullscreen::Leave)
+        );
+        assert_eq!(
+            floating(Some(WithinGaps)),
+            Fullscreen::Floating(1, FloatingFullscreen::Switch)
+        );
+        assert_eq!(
+            fullscreen(FullscreenFocus::<u32>::NotFloating, Full, LAYOUT),
+            Fullscreen::Tiled(7)
+        );
+        assert_eq!(
+            fullscreen(
+                FullscreenFocus::<u32>::NotFloating,
+                Full,
+                Place::<u8>::WorkspaceHasNoLayout
+            ),
+            Fullscreen::Refused(Placeless::WorkspaceHasNoLayout)
+        );
+    }
+
+    #[test]
+    fn focus_floating_goes_to_the_other_side() {
+        assert_eq!(focus_floating(FLOATING, LAYOUT), FocusFloating::ToTiled(7));
+        assert_eq!(focus_floating(TILED, LAYOUT), FocusFloating::ToFloating(7));
+        assert_eq!(focus_floating(UNFOCUSED, LAYOUT), FocusFloating::ToFloating(7));
+        assert_eq!(
+            focus_floating(TILED, Place::<u8>::NoCommandSpace),
+            FocusFloating::Refused(Placeless::NoCommandSpace)
+        );
+        assert_eq!(
+            focus_floating_target(vec![1u32, 2], Some(9)),
+            (vec![1, 2], Some(9))
+        );
+        assert_eq!(focus_floating_target(vec![1u32, 2], None), (vec![1], Some(2)));
+        assert_eq!(focus_floating_target(Vec::<u32>::new(), None), (vec![], None));
+    }
+
+    #[test]
+    fn a_cycle_runs_through_the_windows_its_focus_is_among() {
+        assert_eq!(
+            cycle(TILED, Place::Layout(Mode::Floating, 7u8)),
+            Cycle::Among(Among::FloatingLayout, 7)
+        );
+        assert_eq!(cycle(FLOATING, LAYOUT), Cycle::Among(Among::FloatingWindows, 7));
+        assert_eq!(cycle(TILED, LAYOUT), Cycle::Among(Among::Visible, 7));
+        let w = [4u32, 5, 6];
+        assert_eq!(next_in_cycle(&w, Some(6), None, true), Some(4));
+        assert_eq!(next_in_cycle(&w, Some(4), None, false), Some(6));
+        assert_eq!(next_in_cycle(&w, Some(9), Some(5), true), Some(5));
+        assert_eq!(next_in_cycle(&w, None, Some(9), true), Some(4));
+        assert_eq!(next_in_cycle(&[] as &[u32], None, Some(9), true), None);
+    }
+
+    #[test]
+    fn ascending_and_resizing_refuse_a_floating_focus() {
+        assert_eq!(
+            select(SelectCommand::Descend, FLOATING, LAYOUT),
+            Select::Descend(7)
+        );
+        assert_eq!(
+            select(SelectCommand::Ascend, FLOATING, LAYOUT),
+            Select::Refused(TiledRefusal::FocusIsFloating)
+        );
+        assert_eq!(select(SelectCommand::Ascend, TILED, LAYOUT), Select::Ascend(7));
+        assert_eq!(
+            resize(FLOATING, LAYOUT),
+            Resize::Refused(TiledRefusal::FocusIsFloating)
+        );
+        assert_eq!(resize(UNFOCUSED, LAYOUT), Resize::Resize(7));
+    }
+
+    #[test]
+    fn a_mode_command_acts_only_on_its_mode() {
+        assert_eq!(
+            mode_command(Mode::MasterStack, Place::Layout(Mode::MasterStack, 7u8)),
+            ModeCommand::Act(7)
+        );
+        assert_eq!(
+            mode_command(Mode::Scrolling, LAYOUT),
+            ModeCommand::Refused(ModeRefusal::LayoutIsAnotherMode)
+        );
+    }
+
+    #[test]
+    fn an_unmoved_node_spills_onto_the_next_display_keeping_its_order() {
+        assert_eq!(spill(true, Some(Mode::Bsp), Toward::End), Spill::Stay);
+        assert_eq!(spill(false, None, Toward::End), Spill::Stay);
+        assert_eq!(
+            spill(false, Some(Mode::Traditional), Toward::End),
+            Spill::Spill(Order::Reversed)
+        );
+        assert_eq!(
+            spill(false, Some(Mode::Traditional), Toward::Start),
+            Spill::Spill(Order::AsIs)
+        );
+        assert_eq!(
+            spill(false, Some(Mode::Bsp), Toward::End),
+            Spill::Spill(Order::AsIs)
+        );
+    }
+
+    #[test]
+    fn a_scroll_run_hits_the_boundary_at_the_threshold() {
+        assert_eq!(boundary(None, 0.4, 1.0), Boundary::Running(0.4));
+        assert_eq!(boundary(Some(0.6), 0.4, 1.0), Boundary::Hit);
+        assert_eq!(boundary(Some(0.2), 0.25, 1.0), Boundary::Running(0.45));
+    }
+}
