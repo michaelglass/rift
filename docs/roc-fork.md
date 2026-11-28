@@ -1586,6 +1586,41 @@ is restored in every switch; the engine keeps a `debug_assert!` naming the invar
 tests and the fuzzer, never a crash in a running Rift). Plants 3/3 (the selection never restored;
 floating windows rejoining a tiling mode, in the Rust core and in Roc).
 
+**E1g-1 (2026-11-28): `handle_command` routes from core functions** (`rift_core::routing`), in the
+shape the lead approved with three changes: a route type per kind of command, holding only the
+outcomes that kind can have; the native-layout forget and the scroll reset derived where they mean
+something; refusals named for what is wrong.
+- Routes: `toggle_float` → `ToggleFloat::{Float(w), Unfloat(w), Refused(WorkspaceIsFloatingMode |
+  Unfocused)}`; `fullscreen` → `Fullscreen::{Floating(w, Enter | Leave | Switch), Tiled(at),
+  Refused(Placeless)}` (a floating focus is fullscreened by the floats wherever the command came
+  from); `focus_floating` → `{ToTiled(at), ToFloating(at)}`; `cycle` (the next and previous window
+  commands); `select` and `resize` refuse `FocusIsFloating`; `mode_command` (the master-stack and
+  strip commands) refuses `LayoutIsAnotherMode`; `placed` serves the commands that only need a
+  layout (swap, focus move, node move, group edits, the stack and orientation toggles).
+  `Placeless::{NoCommandSpace, SpaceShowsNoWorkspace, WorkspaceHasNoLayout}`.
+- A route that acts carries what the engine acts with: the focused window (`Focus<W>`), or the
+  layout found (`Place<L>`, the engine's `At { space, workspace, layout }`, a token that never
+  crosses), so the engine never re-checks what the route already says.
+- **Forget and scroll are functions of the command's kind** (`forgets`, `scroll` over
+  `CommandKind`), not route fields: the forget runs before routing, refused commands included (a
+  resize refused while the focus floats still forgets), and is fixed per kind; the scroll reset is
+  every kind but a strip scroll's.
+- In-arm choices: `next_in_cycle` (wrapping; the selection, else the first, when the focus is not
+  among them), `spill` (a node move that did not move goes to the next display, reversed into a
+  traditional layout toward the end), `focus_floating_target`, and the strip scroll's `boundary`.
+- Plants 14/14 (three first written as guards that left a match non-exhaustive, rewritten). The
+  check's clippy gate shrank its baseline to 287 (two `needless_return`s gone with the rewrite).
+- **The routes that act on one mode's system carry that system** (the lead's change after E1g-1,
+  removing three `unreachable!`s, its own commit): `cycle` takes a `CyclePlace::{FloatingLayout(F),
+  Layout(L), Placeless}`, a floating-mode layout's route handing back the floating system;
+  `mode_command` takes a `ModePlace::{OfMode(L), AnotherMode, Placeless}`, the engine's
+  `master_place` and `strip_place` putting the master-stack or scrolling system itself in
+  `OfMode`. The engine builds them while reading the place (borrowing only its workspaces, so a
+  strip scroll still reads the scroll run and the settings) and acts on the system the route gives
+  back, with no match left to fall through. `Place` no longer carries a mode. Plants 3/3; the strip
+  plant first survived (no test sent a strip command through the engine's door), and an engine
+  test now does.
+
 ### Follow-ups (named, not scheduled)
 
 - **The listing's Space as a type, not a convention.** Several engine paths
@@ -1596,13 +1631,16 @@ floating windows rejoining a tiling mode, in the Rust core and in Roc).
   (`windows(.., All)` and `selected_window`) with one `expect("a layout selects one of its own
   windows")`. The layout systems should hand back `Laid` themselves, so the engine never pairs the
   two (the lead's note on E1f).
+- **Should a refused command forget?** The native-layout forget runs before routing, so a
+  command its route refuses (a resize while the focus floats, a floating toggle in the floating
+  mode) still drops the remembered native layout. Upstream does the same; kept as is (E1g-1).
 - **Geometry as a pure core function the camera reads** (removing the `Spans` round trip). Judged
   after E1e-1: not small enough to fold into E1e. The scrolling system's `Geometry` is a cache
   with its own invalidation (`prepare_geometry`, the constraint-revision and projected-constraint
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1g, command routing.
+- Next: E1g-2, the virtual-workspace commands' routes and the move plan.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

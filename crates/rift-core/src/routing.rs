@@ -139,8 +139,19 @@ pub enum Place<L> {
     NoCommandSpace,
     SpaceShowsNoWorkspace,
     WorkspaceHasNoLayout,
-    /// The layout, of the workspace's mode.
-    Layout(Mode, L),
+    Layout(L),
+}
+
+impl<L> Place<L> {
+    /// The layout found, or what is missing.
+    pub fn located(self) -> Result<L, Placeless> {
+        match self {
+            Place::NoCommandSpace => Err(Placeless::NoCommandSpace),
+            Place::SpaceShowsNoWorkspace => Err(Placeless::SpaceShowsNoWorkspace),
+            Place::WorkspaceHasNoLayout => Err(Placeless::WorkspaceHasNoLayout),
+            Place::Layout(at) => Ok(at),
+        }
+    }
 }
 
 /// Why a command that needs a layout to act on has none.
@@ -151,14 +162,7 @@ pub enum Placeless {
     WorkspaceHasNoLayout,
 }
 
-fn layout<L>(place: Place<L>) -> Result<(Mode, L), Placeless> {
-    match place {
-        Place::NoCommandSpace => Err(Placeless::NoCommandSpace),
-        Place::SpaceShowsNoWorkspace => Err(Placeless::SpaceShowsNoWorkspace),
-        Place::WorkspaceHasNoLayout => Err(Placeless::WorkspaceHasNoLayout),
-        Place::Layout(mode, at) => Ok((mode, at)),
-    }
-}
+fn layout<L>(place: Place<L>) -> Result<L, Placeless> { place.located() }
 
 /// A command that only needs a layout to act on (a swap, a focus move, a node move, a group edit,
 /// the stack and orientation toggles).
@@ -170,7 +174,7 @@ pub enum Placed<L> {
 
 pub fn placed<L>(place: Place<L>) -> Placed<L> {
     match layout(place) {
-        Ok((_, at)) => Placed::Act(at),
+        Ok(at) => Placed::Act(at),
         Err(why) => Placed::Refused(why),
     }
 }
@@ -258,7 +262,7 @@ pub fn fullscreen<W, L>(
             Fullscreen::Floating(w, FloatingFullscreen::Switch)
         }
         FullscreenFocus::NotFloating => match layout(place) {
-            Ok((_, at)) => Fullscreen::Tiled(at),
+            Ok(at) => Fullscreen::Tiled(at),
             Err(why) => Fullscreen::Refused(why),
         },
     }
@@ -276,8 +280,8 @@ pub enum FocusFloating<L> {
 pub fn focus_floating<W, L>(focus: Focus<W>, place: Place<L>) -> FocusFloating<L> {
     match (layout(place), focus) {
         (Err(why), _) => FocusFloating::Refused(why),
-        (Ok((_, at)), Focus::Floating(_)) => FocusFloating::ToTiled(at),
-        (Ok((_, at)), Focus::Tiled(_) | Focus::Unfocused) => FocusFloating::ToFloating(at),
+        (Ok(at), Focus::Floating(_)) => FocusFloating::ToTiled(at),
+        (Ok(at), Focus::Tiled(_) | Focus::Unfocused) => FocusFloating::ToFloating(at),
     }
 }
 
@@ -291,30 +295,33 @@ pub fn focus_floating_target<W: Copy>(
     (raised, focus)
 }
 
-/// The windows a window cycle runs through.
+/// Where a window cycle acts: a floating-mode layout (the engine's handle on the floating system,
+/// which keeps its own cycle order), another layout, or none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Among {
-    /// A floating-mode layout's own cycle order.
-    FloatingLayout,
-    /// The workspace's floating windows, the focus being one.
-    FloatingWindows,
-    /// The layout's visible windows.
-    Visible,
+pub enum CyclePlace<F, L> {
+    Placeless(Placeless),
+    FloatingLayout(F),
+    Layout(L),
 }
 
-/// A window cycle's route.
+/// A window cycle's route: the windows it runs through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Cycle<L> {
-    Among(Among, L),
+pub enum Cycle<F, L> {
+    /// The floating-mode layout's own cycle order.
+    FloatingLayout(F),
+    /// The workspace's floating windows, the focus being one.
+    FloatingWindows(L),
+    /// The layout's visible windows.
+    Visible(L),
     Refused(Placeless),
 }
 
-pub fn cycle<W, L>(focus: Focus<W>, place: Place<L>) -> Cycle<L> {
-    match (layout(place), focus) {
-        (Err(why), _) => Cycle::Refused(why),
-        (Ok((Mode::Floating, at)), _) => Cycle::Among(Among::FloatingLayout, at),
-        (Ok((_, at)), Focus::Floating(_)) => Cycle::Among(Among::FloatingWindows, at),
-        (Ok((_, at)), Focus::Tiled(_) | Focus::Unfocused) => Cycle::Among(Among::Visible, at),
+pub fn cycle<W, F, L>(focus: Focus<W>, place: CyclePlace<F, L>) -> Cycle<F, L> {
+    match (place, focus) {
+        (CyclePlace::Placeless(why), _) => Cycle::Refused(why),
+        (CyclePlace::FloatingLayout(system), _) => Cycle::FloatingLayout(system),
+        (CyclePlace::Layout(at), Focus::Floating(_)) => Cycle::FloatingWindows(at),
+        (CyclePlace::Layout(at), Focus::Tiled(_) | Focus::Unfocused) => Cycle::Visible(at),
     }
 }
 
@@ -368,13 +375,11 @@ pub enum Select<L> {
 pub fn select<W, L>(command: SelectCommand, focus: Focus<W>, place: Place<L>) -> Select<L> {
     match (layout(place), command, focus) {
         (Err(why), _, _) => Select::Refused(TiledRefusal::Placeless(why)),
-        (Ok((_, at)), SelectCommand::Descend, _) => Select::Descend(at),
+        (Ok(at), SelectCommand::Descend, _) => Select::Descend(at),
         (Ok(_), SelectCommand::Ascend, Focus::Floating(_)) => {
             Select::Refused(TiledRefusal::FocusIsFloating)
         }
-        (Ok((_, at)), SelectCommand::Ascend, Focus::Tiled(_) | Focus::Unfocused) => {
-            Select::Ascend(at)
-        }
+        (Ok(at), SelectCommand::Ascend, Focus::Tiled(_) | Focus::Unfocused) => Select::Ascend(at),
     }
 }
 
@@ -390,7 +395,7 @@ pub fn resize<W, L>(focus: Focus<W>, place: Place<L>) -> Resize<L> {
     match (layout(place), focus) {
         (Err(why), _) => Resize::Refused(TiledRefusal::Placeless(why)),
         (Ok(_), Focus::Floating(_)) => Resize::Refused(TiledRefusal::FocusIsFloating),
-        (Ok((_, at)), Focus::Tiled(_) | Focus::Unfocused) => Resize::Resize(at),
+        (Ok(at), Focus::Tiled(_) | Focus::Unfocused) => Resize::Resize(at),
     }
 }
 
@@ -402,19 +407,27 @@ pub enum ModeRefusal {
     LayoutIsAnotherMode,
 }
 
-/// A command for one mode's layout (the master-stack commands, the strip commands): it acts only
-/// on a layout of that mode.
+/// Where a command for one layout mode acts (the master-stack commands, the strip commands): a
+/// layout of that mode (the engine's handle on that mode's system), one of another mode, or none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModePlace<L> {
+    Placeless(Placeless),
+    OfMode(L),
+    AnotherMode,
+}
+
+/// A command for one mode's layout: it acts only on a layout of that mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModeCommand<L> {
     Act(L),
     Refused(ModeRefusal),
 }
 
-pub fn mode_command<L>(of: Mode, place: Place<L>) -> ModeCommand<L> {
-    match layout(place) {
-        Err(why) => ModeCommand::Refused(ModeRefusal::Placeless(why)),
-        Ok((mode, at)) if mode == of => ModeCommand::Act(at),
-        Ok(_) => ModeCommand::Refused(ModeRefusal::LayoutIsAnotherMode),
+pub fn mode_command<L>(place: ModePlace<L>) -> ModeCommand<L> {
+    match place {
+        ModePlace::Placeless(why) => ModeCommand::Refused(ModeRefusal::Placeless(why)),
+        ModePlace::OfMode(system) => ModeCommand::Act(system),
+        ModePlace::AnotherMode => ModeCommand::Refused(ModeRefusal::LayoutIsAnotherMode),
     }
 }
 
@@ -480,7 +493,7 @@ pub fn boundary(run: Option<f64>, excess: f64, threshold: f64) -> Boundary {
 mod tests {
     use super::*;
 
-    const LAYOUT: Place<u8> = Place::Layout(Mode::Bsp, 7);
+    const LAYOUT: Place<u8> = Place::Layout(7);
     const TILED: Focus<u32> = Focus::Tiled(1);
     const FLOATING: Focus<u32> = Focus::Floating(1);
     const UNFOCUSED: Focus<u32> = Focus::Unfocused;
@@ -585,12 +598,20 @@ mod tests {
 
     #[test]
     fn a_cycle_runs_through_the_windows_its_focus_is_among() {
+        let other = CyclePlace::<char, u8>::Layout(7);
         assert_eq!(
-            cycle(TILED, Place::Layout(Mode::Floating, 7u8)),
-            Cycle::Among(Among::FloatingLayout, 7)
+            cycle(TILED, CyclePlace::<char, u8>::FloatingLayout('f')),
+            Cycle::FloatingLayout('f')
         );
-        assert_eq!(cycle(FLOATING, LAYOUT), Cycle::Among(Among::FloatingWindows, 7));
-        assert_eq!(cycle(TILED, LAYOUT), Cycle::Among(Among::Visible, 7));
+        assert_eq!(cycle(FLOATING, other), Cycle::FloatingWindows(7));
+        assert_eq!(cycle(TILED, other), Cycle::Visible(7));
+        assert_eq!(
+            cycle(
+                TILED,
+                CyclePlace::<char, u8>::Placeless(Placeless::NoCommandSpace)
+            ),
+            Cycle::Refused(Placeless::NoCommandSpace)
+        );
         let w = [4u32, 5, 6];
         assert_eq!(next_in_cycle(&w, Some(6), None, true), Some(4));
         assert_eq!(next_in_cycle(&w, Some(4), None, false), Some(6));
@@ -619,13 +640,14 @@ mod tests {
 
     #[test]
     fn a_mode_command_acts_only_on_its_mode() {
+        assert_eq!(mode_command(ModePlace::OfMode(7u8)), ModeCommand::Act(7));
         assert_eq!(
-            mode_command(Mode::MasterStack, Place::Layout(Mode::MasterStack, 7u8)),
-            ModeCommand::Act(7)
+            mode_command(ModePlace::<u8>::AnotherMode),
+            ModeCommand::Refused(ModeRefusal::LayoutIsAnotherMode)
         );
         assert_eq!(
-            mode_command(Mode::Scrolling, LAYOUT),
-            ModeCommand::Refused(ModeRefusal::LayoutIsAnotherMode)
+            mode_command(ModePlace::<u8>::Placeless(Placeless::SpaceShowsNoWorkspace)),
+            ModeCommand::Refused(ModeRefusal::Placeless(Placeless::SpaceShowsNoWorkspace))
         );
     }
 

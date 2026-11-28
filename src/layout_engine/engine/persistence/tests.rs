@@ -1228,3 +1228,39 @@ fn a_window_floated_from_another_displays_command_leaves_its_own_tree() {
         other
     ]);
 }
+
+/// A strip command acts on a scrolling workspace's layout through the engine's command door, and
+/// on any other mode's layout does nothing.
+#[test]
+fn a_strip_command_acts_only_on_a_scrolling_layout() {
+    use crate::layout_engine::LayoutCommand;
+    let settings = VirtualWorkspaceSettings::default();
+    let space = SpaceId::new(908);
+    let (mut engine, mut store) = fresh(&settings, &[(space, "display")]);
+    let workspace = ws(&engine, store.view(), space, 0);
+    let frames = HashMap::default();
+    let width_switch = |engine: &mut LayoutEngine, store: &mut OwnedWindows| {
+        engine
+            .handle_command(
+                &mut store.view_mut(),
+                Some(space),
+                &[space],
+                &frames,
+                LayoutCommand::SwitchPresetColumnWidth { backwards: false },
+            )
+            .changed
+    };
+    engine.switch_workspace_layout_mode(store.view(), space, workspace, LayoutMode::Bsp);
+    open(&mut engine, &mut store.view_mut(), workspace, win(9, 1));
+    assert!(!width_switch(&mut engine, &mut store));
+    engine.switch_workspace_layout_mode(store.view(), space, workspace, LayoutMode::Scrolling);
+    let screen = CGRect::new(CGPoint::ZERO, CGSize::new(1200.0, 800.0));
+    let _ = engine.calculate_layout(
+        store.view(),
+        space,
+        screen,
+        &Default::default(),
+        Default::default(),
+    );
+    assert!(width_switch(&mut engine, &mut store));
+}

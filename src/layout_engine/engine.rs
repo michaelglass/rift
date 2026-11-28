@@ -2809,11 +2809,7 @@ impl LayoutEngine {
             );
             return Place::WorkspaceHasNoLayout;
         };
-        Place::Layout(system_mode(&self.workspaces[workspace].layout_system), At {
-            space,
-            workspace,
-            layout,
-        })
+        Place::Layout(At { space, workspace, layout })
     }
 
     pub(crate) fn handle_command(
@@ -3107,34 +3103,41 @@ impl LayoutEngine {
                 EventResponse::default()
             }
             LayoutCommand::NextWindow | LayoutCommand::PrevWindow => {
-                let Cycle::Among(
-                    among,
+                use rift_core::routing::CyclePlace;
+                let cycle_place = match place.located() {
+                    Err(why) => CyclePlace::Placeless(why),
+                    Ok(at) => match &mut self.workspaces[at.workspace].layout_system {
+                        LayoutSystemKind::Floating(system) => {
+                            CyclePlace::FloatingLayout((system, at))
+                        }
+                        _ => CyclePlace::Layout(at),
+                    },
+                };
+                let forward = matches!(command, LayoutCommand::NextWindow);
+                let (
+                    windows,
                     At {
                         space,
                         workspace: workspace_id,
                         layout,
                     },
-                ) = rift_core::routing::cycle(focus, place)
-                else {
-                    return EventResponse::default();
-                };
-                let forward = matches!(command, LayoutCommand::NextWindow);
-                let windows = match (among, &mut self.workspaces[workspace_id].layout_system) {
-                    (
-                        rift_core::routing::Among::FloatingLayout,
-                        LayoutSystemKind::Floating(system),
-                    ) => system.cycle_windows(layout),
-                    (rift_core::routing::Among::FloatingLayout, _) => {
-                        unreachable!(
-                            "a floating-mode workspace's layout system is the floating one"
-                        )
-                    }
-                    (rift_core::routing::Among::FloatingWindows, _) => {
-                        self.active_floating_windows_in_workspace(window_store.read(), space)
-                    }
-                    (rift_core::routing::Among::Visible, system) => {
-                        let visible = system.windows(layout, WindowQuery::Visible);
-                        self.filter_active_workspace_windows(window_store.read(), space, visible)
+                ) = match rift_core::routing::cycle(focus, cycle_place) {
+                    Cycle::Refused(_) => return EventResponse::default(),
+                    Cycle::FloatingLayout((system, at)) => (system.cycle_windows(at.layout), at),
+                    Cycle::FloatingWindows(at) => (
+                        self.active_floating_windows_in_workspace(window_store.read(), at.space),
+                        at,
+                    ),
+                    Cycle::Visible(at) => {
+                        let visible = self.workspaces[at.workspace]
+                            .layout_system
+                            .windows(at.layout, WindowQuery::Visible);
+                        let windows = self.filter_active_workspace_windows(
+                            window_store.read(),
+                            at.space,
+                            visible,
+                        );
+                        (windows, at)
                     }
                 };
                 let focus_window = rift_core::routing::next_in_cycle(
@@ -3328,18 +3331,10 @@ impl LayoutEngine {
             | LayoutCommand::AdjustMasterCount { .. }
             | LayoutCommand::PromoteToMaster
             | LayoutCommand::SwapMasterStack => {
-                let ModeCommand::Act(At { workspace, layout, .. }) =
-                    rift_core::routing::mode_command(
-                        rift_core::mode_switch::Mode::MasterStack,
-                        place,
-                    )
+                let ModeCommand::Act((system, At { layout, .. })) =
+                    rift_core::routing::mode_command(master_place(&mut self.workspaces, place))
                 else {
                     return EventResponse::default();
-                };
-                let LayoutSystemKind::MasterStack(system) =
-                    &mut self.workspaces[workspace].layout_system
-                else {
-                    unreachable!("a master-stack workspace's layout system is the master stack")
                 };
                 match command {
                     LayoutCommand::AdjustMasterRatio(delta) => {
@@ -3355,18 +3350,10 @@ impl LayoutEngine {
                 EventResponse::default()
             }
             LayoutCommand::RotateMasterStackNext | LayoutCommand::RotateMasterStackPrev => {
-                let ModeCommand::Act(At { workspace, layout, .. }) =
-                    rift_core::routing::mode_command(
-                        rift_core::mode_switch::Mode::MasterStack,
-                        place,
-                    )
+                let ModeCommand::Act((system, At { workspace, layout, .. })) =
+                    rift_core::routing::mode_command(master_place(&mut self.workspaces, place))
                 else {
                     return EventResponse::default();
-                };
-                let LayoutSystemKind::MasterStack(system) =
-                    &mut self.workspaces[workspace].layout_system
-                else {
-                    unreachable!("a master-stack workspace's layout system is the master stack")
                 };
                 let backwards = matches!(command, LayoutCommand::RotateMasterStackPrev);
                 let changed = system.rotate_master_stack(layout, backwards);
@@ -3382,21 +3369,16 @@ impl LayoutEngine {
             | LayoutCommand::SnapStrip
             | LayoutCommand::SwitchPresetColumnWidth { .. }
             | LayoutCommand::CenterSelection => {
-                let ModeCommand::Act(At {
-                    workspace: workspace_id,
-                    layout,
-                    ..
-                }) = rift_core::routing::mode_command(
-                    rift_core::mode_switch::Mode::Scrolling,
-                    place,
-                )
+                let ModeCommand::Act((
+                    system,
+                    At {
+                        workspace: workspace_id,
+                        layout,
+                        ..
+                    },
+                )) = rift_core::routing::mode_command(strip_place(&mut self.workspaces, place))
                 else {
                     return EventResponse::default();
-                };
-                let LayoutSystemKind::Scrolling(system) =
-                    &mut self.workspaces[workspace_id].layout_system
-                else {
-                    unreachable!("a scrolling workspace's layout system is the scrolling one")
                 };
                 let mut response = EventResponse::default();
                 match command {
@@ -4719,6 +4701,38 @@ fn system_mode(system: &LayoutSystemKind) -> rift_core::mode_switch::Mode {
         LayoutSystemKind::MasterStack(_) => Mode::MasterStack,
         LayoutSystemKind::Scrolling(_) => Mode::Scrolling,
         LayoutSystemKind::Floating(_) => Mode::Floating,
+    }
+}
+
+/// Where a master-stack command acts: the master-stack system itself when the layout is one.
+fn master_place(
+    workspaces: &mut WorkspaceStore,
+    place: rift_core::routing::Place<At>,
+) -> rift_core::routing::ModePlace<(&mut crate::layout_engine::systems::MasterStackLayoutSystem, At)>
+{
+    use rift_core::routing::ModePlace;
+    match place.located() {
+        Err(why) => ModePlace::Placeless(why),
+        Ok(at) => match &mut workspaces[at.workspace].layout_system {
+            LayoutSystemKind::MasterStack(system) => ModePlace::OfMode((system, at)),
+            _ => ModePlace::AnotherMode,
+        },
+    }
+}
+
+/// Where a strip command acts: the scrolling system itself when the layout is one.
+fn strip_place(
+    workspaces: &mut WorkspaceStore,
+    place: rift_core::routing::Place<At>,
+) -> rift_core::routing::ModePlace<(&mut crate::layout_engine::systems::ScrollingLayoutSystem, At)>
+{
+    use rift_core::routing::ModePlace;
+    match place.located() {
+        Err(why) => ModePlace::Placeless(why),
+        Ok(at) => match &mut workspaces[at.workspace].layout_system {
+            LayoutSystemKind::Scrolling(system) => ModePlace::OfMode((system, at)),
+            _ => ModePlace::AnotherMode,
+        },
     }
 }
 
