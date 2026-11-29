@@ -1304,6 +1304,27 @@ Boundary := [].{
 
 	EvictionRecordedWire := [Record, Refused(RecordingRefusalWire)]
 
+	# The configuration's choices (`rift_core::rules`).
+
+	MatchedOnWire := [Title, Other]
+
+	## `specificity`: how many matcher fields the rule has.
+	MatchedWire := { specificity : U64, on : MatchedOnWire }
+
+	## One configured app rule against a window, as the boundary matched it.
+	MatchWire := [Unmatched, Matched(MatchedWire)]
+
+	ObservationWire := [Discovery, TitleChange]
+
+	## Every configured app rule in configuration order (the order is the tie-break).
+	SelectRuleQuestion := { candidates : List(MatchWire), observation : ObservationWire }
+
+	FallbackWire := [AsIs, TitleIndependent]
+
+	SelectedRuleWire := { position : U64, fallback : FallbackWire }
+
+	RuleSelectionWire := [NoRule, Rule(SelectedRuleWire)]
+
 	RemovalAssignmentWire := [Known, Unknown]
 
 	MembershipRemovalWire := [FromItsTree, ScrubAll]

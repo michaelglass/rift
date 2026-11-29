@@ -419,6 +419,29 @@ impl LayoutEngine {
         Self::eventing(LeavingAsk(owner)) == FocusAfterLeaving::Clear
     }
 
+    /// One of the configuration's choices, answered in its own kind: the Rust core's answer, and
+    /// under `roc-core` the Roc core's, which decides (a difference, or an answer the facts cannot
+    /// hold, reported; the Rust answer stands then).
+    pub(crate) fn configuring<A: rift_core::rules::RulesAsk>(ask: &A) -> A::Answer {
+        let rust = ask.answer();
+        #[cfg(feature = "roc-core")]
+        let rust = {
+            let question = ask.question();
+            let roc = rift_core_roc::rules::engine_rules(question.clone());
+            crate::roc_path::decided(
+                &crate::roc_path::RULES,
+                "engine_rules",
+                &[],
+                &question,
+                rust,
+                &A::choice(rust),
+                Ok(roc),
+                |roc| ask.of(roc),
+            )
+        };
+        rust
+    }
+
     pub(crate) fn routing<
         A: rift_core::routing::RouteAsk<
                 Question = rift_core::routing::RouteQuestion,

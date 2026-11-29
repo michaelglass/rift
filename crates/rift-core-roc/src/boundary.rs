@@ -8595,3 +8595,62 @@ pub(crate) mod group_forest;
 // A scrolling layout's arrangements.
 
 pub(crate) mod columns;
+
+// ---------------------------------------------------------------------------------------------
+// The configuration's choices.
+
+pub(crate) fn engine_rules_question(
+    question: rift_core::rules::RulesQuestion,
+    host: &abi::RocHost,
+) -> abi::BoundarySelectRuleQuestion {
+    use abi::BoundaryMatchWireTag as K;
+    use rift_core::rules::{Match, MatchedOn, Observation, RulesQuestion};
+    let RulesQuestion::Select { candidates, observation } = question;
+    let candidates: Vec<_> = (candidates.iter())
+        .map(|candidate| match candidate {
+            Match::Unmatched => union!(
+                BoundaryMatchWire,
+                BoundaryMatchWirePayload.unmatched,
+                K::Unmatched
+            ),
+            Match::Matched { specificity, on } => union!(
+                BoundaryMatchWire,
+                BoundaryMatchWirePayload.matched(abi::BoundaryMatchedWire {
+                    specificity: *specificity as u64,
+                    on: match on {
+                        MatchedOn::Title => abi::BoundaryMatchedOnWire::Title,
+                        MatchedOn::Other => abi::BoundaryMatchedOnWire::Other,
+                    },
+                }),
+                K::Matched
+            ),
+        })
+        .collect();
+    abi::BoundarySelectRuleQuestion {
+        candidates: list(&candidates, host),
+        observation: match observation {
+            Observation::Discovery => abi::BoundaryObservationWire::Discovery,
+            Observation::TitleChange => abi::BoundaryObservationWire::TitleChange,
+        },
+    }
+}
+
+pub(crate) fn engine_rules_choice(
+    choice: abi::BoundaryRuleSelectionWire,
+) -> rift_core::rules::RulesChoice {
+    use rift_core::rules::{Fallback, RulesChoice, Selection};
+    RulesChoice::Select(match choice.tag {
+        abi::BoundaryRuleSelectionWireTag::NoRule => Selection::NoRule,
+        abi::BoundaryRuleSelectionWireTag::Rule => {
+            // SAFETY: the tag says the payload is the selected rule.
+            let rule = unsafe { *choice.borrow_payload_rule_unchecked() };
+            Selection::Rule {
+                position: rule.position as usize,
+                fallback: match rule.fallback {
+                    abi::BoundaryFallbackWire::AsIs => Fallback::AsIs,
+                    abi::BoundaryFallbackWire::TitleIndependent => Fallback::TitleIndependent,
+                },
+            }
+        }
+    })
+}

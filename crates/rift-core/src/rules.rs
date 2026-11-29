@@ -190,6 +190,146 @@ impl Preferences {
     pub fn as_slice(&self) -> &[String] { &self.0 }
 }
 
+/// One configured app rule against a window, as the matching at the boundary found it (regexes,
+/// substrings and case folding are matched there): the rules cross in configuration order, so
+/// the order is the tie-break.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Match {
+    Unmatched,
+    /// `specificity`, how many matcher fields it has; `on`, whether it matches on the title.
+    Matched {
+        specificity: usize,
+        on: MatchedOn,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MatchedOn {
+    Title,
+    Other,
+}
+
+/// Why the rules are asked: a window found, or a window's title changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Observation {
+    Discovery,
+    TitleChange,
+}
+
+/// The rule that applies to a window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Selection {
+    NoRule,
+    /// The rule at `position` in configuration order, as is or as a title change's fallback.
+    Rule {
+        position: usize,
+        fallback: Fallback,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fallback {
+    AsIs,
+    /// A title change's winner does not match on the title: it does not reassert the initial
+    /// placement (see [`Action::title_independent_fallback`]).
+    TitleIndependent,
+}
+
+/// The rule that applies: the most specific matching one, the earlier in configuration order on a
+/// tie; on a title change, one that does not match on the title is its fallback.
+pub fn select(candidates: &[Match], observation: Observation) -> Selection {
+    let best = candidates.iter().enumerate().fold(None, |best, (position, candidate)| {
+        match (candidate, best) {
+            (Match::Unmatched, best) => best,
+            (Match::Matched { specificity, on }, None) => Some((position, *specificity, *on)),
+            (Match::Matched { specificity, on }, Some((_, best_specificity, _)))
+                if *specificity > best_specificity =>
+            {
+                Some((position, *specificity, *on))
+            }
+            (Match::Matched { .. }, best) => best,
+        }
+    });
+    match best {
+        None => Selection::NoRule,
+        Some((position, _, on)) => Selection::Rule {
+            position,
+            fallback: match (observation, on) {
+                (Observation::TitleChange, MatchedOn::Other) => Fallback::TitleIndependent,
+                (Observation::TitleChange, MatchedOn::Title) | (Observation::Discovery, _) => {
+                    Fallback::AsIs
+                }
+            },
+        },
+    }
+}
+
+/// The configuration's choices, as a question (the wire form a Roc core answers).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RulesQuestion {
+    Select {
+        candidates: Vec<Match>,
+        observation: Observation,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RulesChoice {
+    Select(Selection),
+}
+
+pub fn choose_rules(question: RulesQuestion) -> RulesChoice {
+    match question {
+        RulesQuestion::Select { candidates, observation } => {
+            RulesChoice::Select(select(&candidates, observation))
+        }
+    }
+}
+
+/// One configuration question with its own answer type; `of` takes only a choice of its own kind
+/// that its facts can hold (any other: a twin's bug, or a Roc answer the facts cannot hold).
+pub trait RulesAsk {
+    type Answer: Copy + PartialEq + std::fmt::Debug;
+    fn answer(&self) -> Self::Answer;
+    fn question(&self) -> RulesQuestion;
+    fn choice(answer: Self::Answer) -> RulesChoice;
+    fn of(&self, choice: RulesChoice) -> Option<Self::Answer>;
+}
+
+/// [`select`]'s facts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectAsk {
+    pub candidates: Vec<Match>,
+    pub observation: Observation,
+}
+
+impl RulesAsk for SelectAsk {
+    type Answer = Selection;
+
+    fn answer(&self) -> Selection { select(&self.candidates, self.observation) }
+
+    fn question(&self) -> RulesQuestion {
+        RulesQuestion::Select {
+            candidates: self.candidates.clone(),
+            observation: self.observation,
+        }
+    }
+
+    fn choice(answer: Selection) -> RulesChoice { RulesChoice::Select(answer) }
+
+    /// A selection the facts can hold: no rule, or a matching one.
+    fn of(&self, choice: RulesChoice) -> Option<Selection> {
+        let RulesChoice::Select(selection) = choice;
+        match selection {
+            Selection::NoRule => Some(selection),
+            Selection::Rule { position, .. } => {
+                matches!(self.candidates.get(position), Some(Match::Matched { .. }))
+                    .then_some(selection)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,5 +379,66 @@ mod tests {
         assert_eq!(named.preferences(), Some(&["right".to_string()][..]));
         assert_eq!(Layout::Set(3u8).set(), Some(3));
         assert_eq!(Layout::<u8>::Unset.set(), None);
+    }
+
+    #[test]
+    fn the_most_specific_match_wins_the_earlier_on_a_tie_and_a_title_change_falls_back() {
+        use Match::*;
+        let title = |specificity| Matched {
+            specificity,
+            on: MatchedOn::Title,
+        };
+        let other = |specificity| Matched {
+            specificity,
+            on: MatchedOn::Other,
+        };
+        assert_eq!(select(&[], Observation::Discovery), Selection::NoRule);
+        assert_eq!(
+            select(&[Unmatched, Unmatched], Observation::Discovery),
+            Selection::NoRule
+        );
+        assert_eq!(
+            select(
+                &[other(1), title(2), title(2), Unmatched],
+                Observation::Discovery
+            ),
+            Selection::Rule {
+                position: 1,
+                fallback: Fallback::AsIs
+            }
+        );
+        assert_eq!(
+            select(&[other(2), title(2)], Observation::TitleChange),
+            Selection::Rule {
+                position: 0,
+                fallback: Fallback::TitleIndependent
+            }
+        );
+        assert_eq!(
+            select(&[other(1), title(2)], Observation::TitleChange),
+            Selection::Rule {
+                position: 1,
+                fallback: Fallback::AsIs
+            }
+        );
+        let ask = SelectAsk {
+            candidates: vec![Unmatched, other(1)],
+            observation: Observation::Discovery,
+        };
+        let rule = |position| {
+            RulesChoice::Select(Selection::Rule {
+                position,
+                fallback: Fallback::AsIs,
+            })
+        };
+        assert_eq!(
+            ask.of(rule(1)),
+            Some(Selection::Rule {
+                position: 1,
+                fallback: Fallback::AsIs
+            })
+        );
+        assert_eq!(ask.of(rule(0)), None, "an unmatched rule");
+        assert_eq!(ask.of(rule(5)), None, "no such rule");
     }
 }

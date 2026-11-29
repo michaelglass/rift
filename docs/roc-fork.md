@@ -2028,6 +2028,20 @@ The store keeps the parsed rules beside its settings (`parse_rules`, where it ta
 reader (matching rules, layout mode, `rule_displays`, the global pins, the fixed check, the
 reactor's re-homing) reads them. Plants 3/3.
 
+**C1c withdrawn (2026-11-29).** The per-display width and gap overrides already resolve in one
+pure, total function each (`widths_for_display`, `effective_for_display`) and readers see only
+resolved values; a lookup resolved at load would be a derived copy beside each of the three
+holders of the layout settings. C1 is C1a, the `display = []` fix and C1b.
+
+**C2 (2026-11-29): which app rule applies is decided in Roc.** `rift_core::rules::select(&[Match],
+Observation)` → `Selection::{NoRule, Rule { position, fallback: Fallback::{AsIs,
+TitleIndependent} }}`; `Match::{Unmatched, Matched { specificity, on: MatchedOn::{Title, Other}
+}}` per configured rule in configuration order. The matching stays at the boundary
+(`AppRuleEngine::candidates`: regexes, case folding, tags read once). A new wire and family
+(RULES, `EngineRules.roc`, `roc_engine_rules`, the engine's `configuring` door); a Roc selection
+the facts cannot hold leaves the Rust answer, counted. Differential at 20,000; policy test
+`a_rule_selection_is_the_roc_cores`. Plants 8/8.
+
 ### Follow-ups (named, not scheduled)
 
 - **Checked 2026-11-29, not a bug: `is_window_in_active_workspace(space, wid)` is true for a
@@ -2065,7 +2079,7 @@ reactor's re-homing) reads them. Plants 3/3.
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: config C1c (per-display width and gap overrides resolved into typed lookups at load), then C2.
+- Next: config C3 (settings interpretation: a workspace's layout mode, active_layout_mode_at's default, the animate settings, set_layout_settings' change check, the resize step as a named core constant), then C4.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

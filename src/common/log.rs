@@ -122,6 +122,10 @@ fn show_roc_core() {
         let divergences = crate::roc_path::ROUTES.divergences();
         println!("roc-core: route divergences: {divergences}");
         tracing::info!(divergences, "roc-core: route divergences");
+        // The configuration's choices, the Roc core's (the Rust answers their shadow).
+        let divergences = crate::roc_path::RULES.divergences();
+        println!("roc-core: rules divergences: {divergences}");
+        tracing::info!(divergences, "roc-core: rules divergences");
         // The engine's event routing, the Roc core's (the Rust answers its shadow).
         let divergences = crate::roc_path::EVENTS.divergences();
         println!("roc-core: event divergences: {divergences}");

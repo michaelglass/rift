@@ -2561,6 +2561,22 @@ pub mod mode_switch {
     }
 }
 
+/// The configuration's choices (`rift_core::rules`).
+pub mod rules {
+    use rift_core::rules::{RulesChoice, RulesQuestion};
+
+    use crate::{abi, boundary, host};
+
+    /// One of the configuration's choices (`rift_core::rules::choose_rules`).
+    pub fn engine_rules(question: RulesQuestion) -> RulesChoice {
+        let host = host();
+        let question = boundary::engine_rules_question(question, &host);
+        // SAFETY: the question is handed to Roc, which consumes it (its list with it); the
+        // choice holds nothing refcounted.
+        boundary::engine_rules_choice(unsafe { abi::roc_engine_rules(question) })
+    }
+}
+
 /// The engine's event routing (`rift_core::event_routing`).
 pub mod event_routing {
     use rift_core::event_routing::{EventRouteChoice, EventRouteQuestion};

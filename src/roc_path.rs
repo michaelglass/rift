@@ -259,6 +259,10 @@ pub(crate) static GEOMETRY: Family = Family::new();
 #[cfg(feature = "roc-core")]
 pub(crate) static MODES: Family = Family::new();
 
+/// The configuration's choices (`rift_core::rules`, `EngineRules.roc`): which app rule applies.
+#[cfg(feature = "roc-core")]
+pub(crate) static RULES: Family = Family::new();
+
 /// The engine's command routing (`rift_core::routing`, `EngineRoutes.roc`): which route each
 /// command takes.
 #[cfg(feature = "roc-core")]
@@ -1265,6 +1269,55 @@ mod tests {
             }
         );
         assert_eq!(family.divergences(), 6);
+    }
+
+    /// The rule selection is the Roc core's: another matching rule is what applies, counted; a
+    /// rule the window does not match, or no such rule, leaves the Rust answer, counted.
+    #[test]
+    fn a_rule_selection_is_the_roc_cores() {
+        use rift_core::rules::{
+            Fallback, Match, MatchedOn, Observation, RulesAsk, RulesChoice, SelectAsk, Selection,
+        };
+
+        use super::{Family, Report, decided_under};
+        let family = Family::new();
+        let other = Match::Matched {
+            specificity: 1,
+            on: MatchedOn::Other,
+        };
+        let title = Match::Matched {
+            specificity: 2,
+            on: MatchedOn::Title,
+        };
+        let ask = SelectAsk {
+            candidates: vec![other, Match::Unmatched, title],
+            observation: Observation::Discovery,
+        };
+        let rule = |position| Selection::Rule {
+            position,
+            fallback: Fallback::AsIs,
+        };
+        let decide = |roc: Selection| {
+            let rust = ask.answer();
+            decided_under(
+                Report::Counted,
+                &family,
+                "test",
+                &[],
+                &ask.question(),
+                rust,
+                &SelectAsk::choice(rust),
+                Ok(RulesChoice::Select(roc)),
+                |roc| ask.of(roc),
+            )
+        };
+        assert_eq!(decide(rule(2)), rule(2), "the same: nothing counted");
+        assert_eq!(family.divergences(), 0);
+        assert_eq!(decide(rule(0)), rule(0), "another matching rule applies");
+        assert_eq!(family.divergences(), 1);
+        assert_eq!(decide(rule(1)), rule(2), "an unmatched rule: the Rust answer");
+        assert_eq!(decide(rule(9)), rule(2), "no such rule: the Rust answer");
+        assert_eq!(family.divergences(), 3);
     }
 
     use rift_core::focus::plain::Desktop;

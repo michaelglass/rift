@@ -3,7 +3,6 @@ use regex::{Regex, RegexBuilder};
 use tracing::warn;
 
 use crate::actor::app::WindowId;
-use crate::common::collections::HashMap;
 use crate::common::config::{AppRulePosition, AppRuleSize, AppWorkspaceRule, WorkspaceSelector};
 use crate::model::VirtualWorkspaceId;
 use crate::sys::screen::SpaceId;
@@ -209,31 +208,23 @@ struct CompiledRule {
     ax_subrole: Option<String>,
     window_tags: Option<u64>,
     specificity: usize,
-    index: usize,
 }
 
 /// Compiles and evaluates app policy without depending on workspaces, windows,
 /// the reactor, or the layout engine.
 #[derive(Debug, Clone, Default)]
 pub struct AppRuleEngine {
-    rules_by_app_id: HashMap<String, Vec<CompiledRule>>,
-    wildcard_rules: Vec<CompiledRule>,
+    /// The compiled rules, in configuration order (the selection's tie-break).
+    rules: Vec<CompiledRule>,
 }
 
 impl AppRuleEngine {
     pub fn new(rules: &[AppWorkspaceRule]) -> Self {
-        let mut engine = Self::default();
-        for (index, rule) in rules.iter().cloned().enumerate() {
-            let Some(rule) = CompiledRule::new(index, rule) else {
-                continue;
-            };
-            if let Some(app_id) = rule.app_id.clone() {
-                engine.rules_by_app_id.entry(app_id).or_default().push(rule);
-            } else {
-                engine.wildcard_rules.push(rule);
-            }
+        Self {
+            rules: (rules.iter().cloned().enumerate())
+                .filter_map(|(index, rule)| CompiledRule::new(index, rule))
+                .collect(),
         }
-        engine
     }
 
     pub fn evaluate(&self, context: WindowRuleContext<'_>) -> Option<AppRuleDecision> {
@@ -253,43 +244,59 @@ impl AppRuleEngine {
         title_change: bool,
         read_tags: impl FnOnce() -> Option<u64>,
     ) -> Option<AppRuleDecision> {
+        use rift_core::rules::{Fallback, Observation, SelectAsk, Selection};
         let read_tags = std::cell::LazyCell::new(|| context.window_tags.or_else(read_tags));
-        self.matching_rule(context, || *read_tags).map(|rule| {
-            let decision = rule.action.clone();
-            // A title-independent fallback must not reassert initial placement.
-            if title_change && !rule.matches_title() {
-                decision.title_independent_fallback()
+        let ask = SelectAsk {
+            candidates: self.candidates(context, || *read_tags),
+            observation: if title_change {
+                Observation::TitleChange
             } else {
-                decision
+                Observation::Discovery
+            },
+        };
+        match crate::layout_engine::LayoutEngine::configuring(&ask) {
+            Selection::NoRule => None,
+            Selection::Rule { position, fallback } => {
+                let decision = self.rules[position].action.clone();
+                Some(match fallback {
+                    Fallback::AsIs => decision,
+                    Fallback::TitleIndependent => decision.title_independent_fallback(),
+                })
             }
-        })
+        }
     }
 
-    fn matching_rule(
+    /// Every rule's match against the window, in configuration order (the window's tags are read
+    /// only for a rule whose other fields match, and once).
+    fn candidates(
         &self,
         context: WindowRuleContext<'_>,
         tags: impl Fn() -> Option<u64>,
-    ) -> Option<&CompiledRule> {
+    ) -> Vec<rift_core::rules::Match> {
+        use rift_core::rules::{Match, MatchedOn};
         let app_id = context.app_bundle_id.map(str::to_ascii_lowercase);
         let app_name = context.app_name.map(str::to_lowercase);
         let title = context.window_title.map(str::to_lowercase);
-        self.wildcard_rules
-            .iter()
-            .chain(
-                app_id
-                    .as_ref()
-                    .and_then(|id| self.rules_by_app_id.get(id))
-                    .into_iter()
-                    .flatten(),
-            )
-            .filter(|rule| {
-                rule.matches(context, app_id.as_deref(), app_name.as_deref(), title.as_deref())
-                    && rule
-                        .window_tags
-                        .is_none_or(|mask| tags().is_some_and(|tags| tags & mask == mask))
+        (self.rules.iter())
+            .map(|rule| {
+                let matched =
+                    rule.matches(context, app_id.as_deref(), app_name.as_deref(), title.as_deref())
+                        && rule
+                            .window_tags
+                            .is_none_or(|mask| tags().is_some_and(|tags| tags & mask == mask));
+                match matched {
+                    false => Match::Unmatched,
+                    true => Match::Matched {
+                        specificity: rule.specificity,
+                        on: if rule.matches_title() {
+                            MatchedOn::Title
+                        } else {
+                            MatchedOn::Other
+                        },
+                    },
+                }
             })
-            // More matcher fields win; configuration order is the deterministic tie-breaker.
-            .max_by_key(|rule| (rule.specificity, std::cmp::Reverse(rule.index)))
+            .collect()
     }
 }
 
@@ -365,7 +372,6 @@ impl CompiledRule {
             ax_subrole,
             window_tags,
             specificity,
-            index,
         })
     }
 

@@ -30,6 +30,7 @@ platform ""
 			engine_geometry : GeometryQuestion -> GeometryChoice,
 			engine_mode : ModeQuestion -> ModeChoice,
 			engine_route : RouteQuestion -> RouteChoice,
+			engine_rules : SelectRuleQuestion -> RuleSelectionWire,
 			engine_event : EventRouteQuestion -> EventRouteChoice,
 			untracked_focus : UntrackedQuestion -> UntrackedAnswer,
 			focuses_desktop : DesktopQuestion -> VerdictAnswer,
@@ -224,6 +225,7 @@ platform ""
 		"roc_engine_geometry": engine_geometry_for_host,
 		"roc_engine_mode": engine_mode_for_host,
 		"roc_engine_route": engine_route_for_host,
+		"roc_engine_rules": engine_rules_for_host,
 		"roc_engine_event": engine_event_for_host,
 		"roc_untracked_focus": untracked_focus_for_host,
 		"roc_focuses_desktop": focuses_desktop_for_host,
@@ -261,7 +263,7 @@ platform ""
 		},
 	}
 
-import Boundary exposing [AxisQuestion, TranslateQuestion, FloatingLayout, BspShape, Frame, TraditionalShape, Strip, Placed, SettleQuestion, Settled, FloatingQuestion, Rect, ActivationQuestion, CandidateQuestion, DesktopQuestion, DisplayFollowQuestion, FollowAnswer, HidesQuestion, RemovalAnswer, RemovalQuestion, UntrackedAnswer, UntrackedQuestion, VerdictAnswer, WordAnswer, Admission, AdmitQuestion, CandidatesAnswer, CandidatesQuestion, DiscoveredAnswer, DiscoveredQuestion, DiscoveryAnswer, DiscoveryQuestion, AdmissionFacts, Change, InventoryQuestion, KeepsTransientQuestion, MisplacedQuestion, NativeTransientQuestion, NetQuestion, OutOfViewQuestion, PointerTargetQuestion, PresenceAnswer, PresenceQuestion, ReadAnswer, ReadQuestion, RetirementAnswer, RuleRefreshQuestion, RuleTargetsAnswer, RuleTargetsQuestion, SpaceAnswer, TitleChangeQuestion, VerdictAnswer, WindowAdmission, JoinedQuestion, JoinedView, PreviousQuestion, Reached, ResolveQuestion, StepQuestion, MaybeWord, Event, Effect, ReachedAnswer, EligibleQuestion, LifecycleEvent, PresentWindow, Invalidation, Revalidation, OwnershipEvent, Owned, WindowOwnership, WorkspaceSpace, SpaceActivation, JoinedEvent, Outcome, WorkspaceWindows, ModesQuestion, ModeVerdict, MainWindowEvent, NativeFocus, MainApp, SizesEvent, SizeRecord, AppMinimum, FloatsEvent, FloatFullscreenEntry, FloatFrameEntry, DisplayEvent, SpaceDisplay, EvictionEvent, EvictionRecord, CamerasEvent, CamAnswer, CamEntry, NativeEvent, NativeAnswer, NativeBatchView, FocusQuestion, FocusChoice, SwitchQuestion, SwitchChoice, DropQuestion, DropChoice, RelocationFactsWire, RelocationWire, PlaceQuestion, PlaceChoice, DisplayQuestion, DisplayChoice, GeometryQuestion, GeometryChoice, ModeQuestion, ModeChoice, RouteQuestion, RouteChoice, EventRouteQuestion, EventRouteChoice, EmitsQuestion, QuarantineQuestion, TargetQuestion, TargetAnswer, RaiseQuestion, RaiseAnswer, BspTreeSeed, BspInsertion, BspTreeEvent, BspTreeAnswer, BspLayoutSlot, BspNodeSlot, BspTreeNode, Aspect, BspFramesQuestion, StackSettings, StackTreeSeed, StackTreeEvent, StackTreeAnswer, StackLayoutSlot, StackFramesQuestion, TraditionalSettings, TraditionalSeed, TraditionalEvent, MasterSettings, MasterStackSeed, MasterStackEvent, GroupLayoutQuestion, GroupLayoutAnswer, FloatingSeed, FloatingEvent, FloatingAnswer, FloatingLayoutQuestion, FloatingLayoutAnswer, ColumnsSettings, ColumnsSeed, ColumnsEvent, ColumnsAnswer]
+import Boundary exposing [AxisQuestion, TranslateQuestion, FloatingLayout, BspShape, Frame, TraditionalShape, Strip, Placed, SettleQuestion, Settled, FloatingQuestion, Rect, ActivationQuestion, CandidateQuestion, DesktopQuestion, DisplayFollowQuestion, FollowAnswer, HidesQuestion, RemovalAnswer, RemovalQuestion, UntrackedAnswer, UntrackedQuestion, VerdictAnswer, WordAnswer, Admission, AdmitQuestion, CandidatesAnswer, CandidatesQuestion, DiscoveredAnswer, DiscoveredQuestion, DiscoveryAnswer, DiscoveryQuestion, AdmissionFacts, Change, InventoryQuestion, KeepsTransientQuestion, MisplacedQuestion, NativeTransientQuestion, NetQuestion, OutOfViewQuestion, PointerTargetQuestion, PresenceAnswer, PresenceQuestion, ReadAnswer, ReadQuestion, RetirementAnswer, RuleRefreshQuestion, RuleTargetsAnswer, RuleTargetsQuestion, SpaceAnswer, TitleChangeQuestion, VerdictAnswer, WindowAdmission, JoinedQuestion, JoinedView, PreviousQuestion, Reached, ResolveQuestion, StepQuestion, MaybeWord, Event, Effect, ReachedAnswer, EligibleQuestion, LifecycleEvent, PresentWindow, Invalidation, Revalidation, OwnershipEvent, Owned, WindowOwnership, WorkspaceSpace, SpaceActivation, JoinedEvent, Outcome, WorkspaceWindows, ModesQuestion, ModeVerdict, MainWindowEvent, NativeFocus, MainApp, SizesEvent, SizeRecord, AppMinimum, FloatsEvent, FloatFullscreenEntry, FloatFrameEntry, DisplayEvent, SpaceDisplay, EvictionEvent, EvictionRecord, CamerasEvent, CamAnswer, CamEntry, NativeEvent, NativeAnswer, NativeBatchView, FocusQuestion, FocusChoice, SwitchQuestion, SwitchChoice, DropQuestion, DropChoice, RelocationFactsWire, RelocationWire, PlaceQuestion, PlaceChoice, DisplayQuestion, DisplayChoice, GeometryQuestion, GeometryChoice, ModeQuestion, ModeChoice, RouteQuestion, RouteChoice, SelectRuleQuestion, RuleSelectionWire, EventRouteQuestion, EventRouteChoice, EmitsQuestion, QuarantineQuestion, TargetQuestion, TargetAnswer, RaiseQuestion, RaiseAnswer, BspTreeSeed, BspInsertion, BspTreeEvent, BspTreeAnswer, BspLayoutSlot, BspNodeSlot, BspTreeNode, Aspect, BspFramesQuestion, StackSettings, StackTreeSeed, StackTreeEvent, StackTreeAnswer, StackLayoutSlot, StackFramesQuestion, TraditionalSettings, TraditionalSeed, TraditionalEvent, MasterSettings, MasterStackSeed, MasterStackEvent, GroupLayoutQuestion, GroupLayoutAnswer, FloatingSeed, FloatingEvent, FloatingAnswer, FloatingLayoutQuestion, FloatingLayoutAnswer, ColumnsSettings, ColumnsSeed, ColumnsEvent, ColumnsAnswer]
 
 ## The entries' results: each machine's box and what its step answers. They name the
 ## platform's model variables, so they live here, not in `Boundary`.
@@ -478,6 +480,9 @@ engine_mode_for_host = |question| (core.engine_mode)(question)
 
 engine_route_for_host : RouteQuestion -> RouteChoice
 engine_route_for_host = |question| (core.engine_route)(question)
+
+engine_rules_for_host : SelectRuleQuestion -> RuleSelectionWire
+engine_rules_for_host = |question| (core.engine_rules)(question)
 
 engine_event_for_host : EventRouteQuestion -> EventRouteChoice
 engine_event_for_host = |question| (core.engine_event)(question)
