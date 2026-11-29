@@ -691,6 +691,52 @@ impl<K, S> crate::routing::RouteAsk for MembershipAsk<K, S> {
     }
 }
 
+/// Where an observed window comes from, as its relocation reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObservedSource<K> {
+    /// A known workspace other than the target: a relocation is tried.
+    Elsewhere(K),
+    /// The target itself.
+    Here,
+    /// No known source (first discovery or a snapshot's recovery).
+    Discovered,
+}
+
+pub fn observed_source<K: PartialEq>(source: Option<K>, target: &K) -> ObservedSource<K> {
+    match source {
+        None => ObservedSource::Discovered,
+        Some(source) if &source == target => ObservedSource::Here,
+        Some(source) => ObservedSource::Elsewhere(source),
+    }
+}
+
+/// The selection an observed window's settling kept, as the layout reads it afterwards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept<W, L> {
+    Nothing,
+    /// The layout still holds it.
+    Held {
+        window: W,
+        layout: L,
+    },
+    /// It is gone from the layout.
+    Gone,
+}
+
+/// Whether the kept selection is selected again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reselect<W, L> {
+    Select { window: W, layout: L },
+    Nothing,
+}
+
+pub fn reselect<W, L>(kept: Kept<W, L>) -> Reselect<W, L> {
+    match kept {
+        Kept::Held { window, layout } => Reselect::Select { window, layout },
+        Kept::Nothing | Kept::Gone => Reselect::Nothing,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -855,5 +901,23 @@ mod removal_tests {
             membership_removal(Assignment::<u8, char>::Unknown),
             MembershipRemoval::ScrubAll
         );
+    }
+}
+
+#[cfg(test)]
+mod observed_tests {
+    use super::*;
+
+    #[test]
+    fn an_observed_window_relocates_only_from_elsewhere_and_reselects_only_what_is_held() {
+        assert_eq!(observed_source(Some(2u8), &1), ObservedSource::Elsewhere(2));
+        assert_eq!(observed_source(Some(1u8), &1), ObservedSource::Here);
+        assert_eq!(observed_source(None, &1u8), ObservedSource::Discovered);
+        assert_eq!(
+            reselect(Kept::Held { window: 'w', layout: 'L' }),
+            Reselect::Select { window: 'w', layout: 'L' }
+        );
+        assert_eq!(reselect(Kept::<char, char>::Gone), Reselect::Nothing);
+        assert_eq!(reselect(Kept::<char, char>::Nothing), Reselect::Nothing);
     }
 }

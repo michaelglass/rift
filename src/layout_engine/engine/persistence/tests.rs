@@ -820,7 +820,10 @@ fn a_restore_shows_what_the_file_showed_and_reports_windows_it_moves_between_spa
     let (mut engine, mut store) = fresh(&per_display, &[(a, "x")]);
     let second = ws(&engine, store.view(), a, 1);
     open(&mut engine, &mut store.view_mut(), second, w1);
-    assert!(engine.workspaces.set_active_workspace(&mut store.view_mut(), a, second));
+    assert_eq!(
+        engine.workspaces.set_active_workspace(&mut store.view_mut(), a, second),
+        rift_core::workspaces::Activate::Show
+    );
     let file = with_active_space(engine.serialize_to_string(store.view()), a);
 
     let (mut engine, mut store) = fresh(&per_display, &[(c, "z")]);

@@ -7508,7 +7508,7 @@ impl Reactor {
             WindowToMove::Main(window) | WindowToMove::UnderCursor(window) => Some(window),
         }
         // Only a window rift may move keeps its assignment through the move (#702).
-        .filter(|&window| windows.can_move_assigned_window(window))
+        .filter(|&window| windows.movable_assignment(window).is_some())
         .ok_or(Refusal::Warn("no target window was resolved"))?;
         let state = self
             .stores

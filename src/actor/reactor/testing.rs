@@ -161,7 +161,7 @@ impl Reactor {
             &mut self.stores.state.windows_mut(),
             space,
             workspace,
-        )
+        ) == rift_core::workspaces::Activate::Show
     }
 
     pub fn handle_test_workspace_command(&mut self, space: SpaceId, command: &LayoutCommand) {

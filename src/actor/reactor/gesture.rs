@@ -510,12 +510,13 @@ mod tests {
             .reading(r.stores.state.windows())
             .catalog()
             .collect();
-        assert!(
+        assert_eq!(
             r.stores.layout.layout_engine.workspaces_mut().set_active_workspace(
                 &mut r.stores.state.windows_mut(),
                 a,
                 ids[1]
-            )
+            ),
+            rift_core::workspaces::Activate::Show
         );
         let mut config = Config::default();
         config.settings.layout.scrolling.gestures.enabled = true;

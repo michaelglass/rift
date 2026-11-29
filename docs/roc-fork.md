@@ -1784,26 +1784,26 @@ lines of the code that chooses (verified against the source):
 
 | where | the choice | size | owner |
 |---|---|---|---|
-| `move_focus_internal` | floating focus that cycles nowhere falls back to the first visible tiled window, raising them all | 16 | missed, E1 (focus) |
-| `move_focus_internal` | the system's directional focus is taken only if it is an active-workspace window (raise list filtered); else the previous selection is re-selected | 10 | missed, E1 (focus) |
-| `move_focus_internal` | a neighbouring Space with no layout gives nothing, skipping the fallback | 7 | missed, E1 (focus) |
-| `remove_window_internal` | a `preserve_floating` bool picks how much a removal takes (floats, membership, persistence) | 10 | missed, E1 (events): a flag for a routed variant |
-| `remove_window_layout_membership` | a known assignment removes from its tree; none scrubs every tree with `RemoveAndRebalance`; last focus cleared in each | 27 | missed, E1 (events/placement) |
-| `handle_event_inner` WindowObserved | relocation is tried only from a known source to another workspace (before `settle`) | 11 | missed, E1 (events) |
-| `handle_event_inner` WindowObserved | the kept selection is restored only if the layout still holds it | 14 | missed, E1 (events) |
-| `handle_event_inner` AppClosed | each workspace's last focus is cleared when it is the quitting app's | 3 | missed, E1 (events) |
+| `move_focus_internal` | floating focus that cycles nowhere falls back to the first visible tiled window, raising them all | 16 | core in E1i-1, Roc in E1i-2 (done) |
+| `move_focus_internal` | the system's directional focus is taken only if it is an active-workspace window (raise list filtered); else the previous selection is re-selected | 10 | core in E1i-1, Roc in E1i-2 (done) |
+| `move_focus_internal` | a neighbouring Space with no layout gives nothing, skipping the fallback | 7 | core in E1i-1, Roc in E1i-2 (done) |
+| `remove_window_internal` | a `preserve_floating` bool picks how much a removal takes (floats, membership, persistence) | 10 | core in E1i-1, Roc in E1i-2 (done) |
+| `remove_window_layout_membership` | a known assignment removes from its tree; none scrubs every tree with `RemoveAndRebalance`; last focus cleared in each | 27 | core in E1i-1, Roc in E1i-2 (done) |
+| `handle_event_inner` WindowObserved | relocation is tried only from a known source to another workspace (before `settle`) | 11 | core in E1k-1, Roc in E1k-2 (missed in E1i) |
+| `handle_event_inner` WindowObserved | the kept selection is restored only if the layout still holds it | 14 | core in E1k-1, Roc in E1k-2 (missed in E1i) |
+| `handle_event_inner` AppClosed | each workspace's last focus is cleared when it is the quitting app's | 3 | E1i-1, through `AppQuitAsk` (done) |
 | `handle_command` | the focused window's floating display geometry is cleared before the floating toggle routes, refused or not | 3 | core in E1j-1, Roc in E1j-2 (done) |
 | `handle_command` Unfloat | target workspace: the window's, else the active one; neither returns early with the window still floating; re-tiled only with a layout; no command Space unfloats without re-tiling | 26 | core in E1j-1, Roc in E1j-2 (done) |
 | `handle_command` Float | the tree is left only if the window is assigned (the requested-frame maths is config/Geometry) | 5 | core in E1j-1, Roc in E1j-2 (done) |
 | `handle_command` Fullscreen Enter | the saved frame goes to the window's workspace, else the active one, only with a Space and a frame | 16 | core in E1j-1, Roc in E1j-2 (done) |
 | `handle_command` RotateMasterStack | forgets the native layout only if the rotation changed something (other commands forget up front) | 3 | core in E1j-1, Roc in E1j-2 (done) |
 | `handle_command` ScrollStrip | no excess from the system resets the scroll run, outside `boundary` | 4 | core in E1j-1, Roc in E1j-2 (done) |
-| `handle_virtual_workspace_command` MoveWindowToWorkspace | the selector names "next"/"prev" string-matched into step directions | 25 | missed, E1 (workspaces), or parse at the boundary |
-| `handle_virtual_workspace_command` SetWorkspaceLayout | windows raised and focus kept only if the workspace is shown | 20 | missed, E1 (modes/workspaces) |
-| `switch_workspace_layout_mode` | a temporarily unavailable window rejoins as non-participating (not in the plan); a dead `get_mut` refusal after the core said Switch | 6 | missed, E1 (modes) |
+| `handle_virtual_workspace_command` MoveWindowToWorkspace | the selector names "next"/"prev" string-matched into step directions | 25 | E1k-1: parsed once at the command's entry (`MoveTarget`); the protocol untouched |
+| `handle_virtual_workspace_command` SetWorkspaceLayout | windows raised and focus kept only if the workspace is shown | 20 | core in E1k-1 (`mode_switch::relaid`), Roc in E1k-2 |
+| `switch_workspace_layout_mode` | a temporarily unavailable window rejoins as non-participating (not in the plan); a dead `get_mut` refusal after the core said Switch | 6 | core in E1k-1 (`mode_switch::rejoining`; the dead `get_mut` gone, the one lookup's key kept), Roc in E1k-2 |
 | `relocate_window_to_workspace` | floating focus cleared unless the move was directional (belongs in `Relocation::Move`'s afterwards) | 3 | core in E1j-1, Roc in E1j-2 (done) |
-| `activate_workspace`, `navigate_to_workspace` | an activation the store reports unchanged gives an empty response (the choice sits inside `WorkspaceStore`) | 6 | missed, E1 (workspaces) |
-| `WorkspaceStore::ensure_space_initialized` (model) | which workspace a Space first shows: its first, a Global repair, or the default set with `default_workspace` selected | 25 | missed, E1 (workspaces; E1b's table promised it) |
+| `activate_workspace`, `navigate_to_workspace` | an activation the store reports unchanged gives an empty response (the choice sits inside `WorkspaceStore`) | 6 | E1k-1: the store's answer is `workspaces::activate`'s `Show | Refused(Missing | Foreign)` (the "unchanged" was this validation), Roc in E1k-2 |
+| `WorkspaceStore::ensure_space_initialized` (model) | which workspace a Space first shows: its first, a Global repair, or the default set with `default_workspace` selected | 25 | core in E1k-1 (`workspaces::initial`), Roc in E1k-2 |
 
 Not E1, by owner: **drag** — `relocate_window_with_drop`'s refusal when no prospective tree builds,
 `drop_scene_windows`, `drop_preview_frame`, `prospective_drop_tree`, `source_move_neighbors`,
@@ -1831,7 +1831,7 @@ change flag, `is_window_floating`. Also noted: `observed_size` turns an absent m
 | `expect("words for every id" / "a word per window" / "a word for every Space")` | the `roc-core` doors (`displaying`, `moding`, `placing`, `dropping`, `focus`, `switching`) | 6 | permanent: every rift id has a word (`Word` is total; `FromWord` is its checked inverse) |
 | `expect("a listed workspace has a Space")` | `navigate_to_workspace`, `begin_native_reconcile`, `note_eviction`, `handle_event_inner`, `handle_virtual_workspace_command` (2), `transfer_workspace` | 7 | follow-up: the listing's Space as a type |
 | `expect("a layout selects one of its own windows")` | `laid` | 1 | follow-up: `Laid` as a typed listing |
-| `expect("a movable window is assigned to a workspace")` | `handle_virtual_workspace_command` | 1 | follow-up (new): `can_move_assigned_window` could hand back the assignment |
+| `expect("a movable window is assigned to a workspace")` | `handle_virtual_workspace_command` | 1 | **gone** in E1k-1: the store's `movable_assignment` hands back the assignment it checks |
 | `expect("a snapshot it named")`, `unwrap()` (AppClosed, no message) | `edit_native_snapshots`, `handle_event_inner` | 2 | the `unwrap` **gone** in E1i-1 (the snapshots are updated in the pass that finds them); `edit_native_snapshots`' `expect` stays a follow-up |
 | `expect("a snapshot's system keeps one")` | `NativeSnapshot::updated` | 1 | permanent: a system restored from a snapshot snapshots again |
 | `expect("a laid-out workspace has a size")` | `restore_native_layout` | 1 | **gone**: unreachable (the layout state holds layout and size in one variant; only a laid-out workspace is restored into), now unrepresentable: `Current::Laid { candidates, at }` carries the size and the restore's `Plan` hands it back |
@@ -1914,6 +1914,25 @@ by move).
 - Plants 8/8: six Roc decisions, the wire, a fill.
 - With E1j-2 (and the five command-Space fixes before it), E1j is done.
 
+**E1k-1 (2026-11-29): workspaces, the mode switch and an observed window's choices are core
+functions** (the audit's remaining missed rows, and the two `WindowObserved` rows missed in E1i).
+- `rift_core::workspaces`: `activate(home, space)` → `Activate::{Show, Refused(Missing |
+  Foreign)}`, the store's activation answer (the audit's "unchanged" was this validation);
+  `initial(InitialFacts::{Shown, Unshown { first, repair: GlobalRepair }}, Defaults)` →
+  `Initial::{AlreadyShown, ShowFirst, RepairGlobal, CreateDefaults { count, selected }}`.
+- `rift_core::mode_switch`: `relaid` → `Relaid::{Shown, Hidden}`; `rejoining` →
+  `Rejoining::{Participates, SitsOut}`.
+- `rift_core::event_routing`: `observed_source` → `ObservedSource::{Elsewhere, Here,
+  Discovered}`; `reselect(Kept::{Nothing, Held, Gone})` → `Reselect::{Select, Nothing}`.
+- MoveWindowToWorkspace parses its selector once (`MoveTarget::{Step, Selected}`), the protocol
+  untouched (the lead's ruling: in the protocol "next" would be special everywhere). The store's
+  `movable_assignment` hands back the assignment it checks; its claim check could never fire (one
+  `Ownership` holds an assignment or a claim) and is deleted.
+- `switch_workspace_layout_mode`: the dead `get_mut` is gone. The reference `workspace_info` finds
+  borrows the workspaces while the steps after need the whole engine, so the one lookup's key is
+  kept and the re-lookup documented as an invariant (the lead's ruling).
+- Plants 9/9; a tenth (the claim check) survived because the check was dead.
+
 ### Follow-ups (named, not scheduled)
 
 - **`is_window_in_active_workspace(space, wid)` is true for a window of another Space's
@@ -1946,7 +1965,7 @@ by move).
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1k, the typed selector at the boundary, SetWorkspaceLayout's response, activation-unchanged, ensure_space_initialized into the workspaces core, and the mode switch's unavailable rejoin and dead `get_mut`.
+- Next: E1k-2, these decided in Roc; then the reverse sweep.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

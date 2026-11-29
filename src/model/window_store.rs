@@ -1805,22 +1805,24 @@ impl<'a> Windows<'a> {
     /// An explicit move can change retained ownership independently of placement: a window
     /// with valid AX state, unclaimed and assigned, that nothing but minimizing or the
     /// manageability heuristic keeps out (#702's `allows_management`).
-    pub(crate) fn can_move_assigned_window(self, wid: WindowId) -> bool {
+    /// The workspace a window rift may move is assigned to: none for a window it may not move
+    /// (unassigned, which includes claimed and held, invalidated, or not admitted).
+    pub(crate) fn movable_assignment(self, wid: WindowId) -> Option<VirtualWorkspaceId> {
         use rift_core::lifecycle::{Admission, AdmissionFacts, Minimize, Veto, admission};
-        self.record(wid).is_some_and(|record| {
-            !self.records.lifecycle.is_invalidated(wid)
-                && record.claim().is_none()
-                && record.assignment().is_some()
-                && self.records.lifecycle.facts(wid).is_some_and(|facts| {
-                    matches!(
-                        admission(AdmissionFacts {
-                            minimize: Minimize::Shown,
-                            ..facts
-                        }),
-                        Admission::Admitted | Admission::Vetoed(Veto::Unmanageable)
-                    )
-                })
-        })
+        let record = self.record(wid)?;
+        // An assigned window is never claimed: one ownership holds either.
+        let assignment = record.assignment()?;
+        (!self.records.lifecycle.is_invalidated(wid)
+            && self.records.lifecycle.facts(wid).is_some_and(|facts| {
+                matches!(
+                    admission(AdmissionFacts {
+                        minimize: Minimize::Shown,
+                        ..facts
+                    }),
+                    Admission::Admitted | Admission::Vetoed(Veto::Unmanageable)
+                )
+            }))
+        .then_some(assignment)
     }
 
     /// Rules and admission are reconciled only for windows Rift may manage.

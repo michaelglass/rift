@@ -2393,26 +2393,40 @@ impl WorkspaceStore {
         windows: &mut WindowsMut<'_>,
         space: SpaceId,
     ) {
-        if self.reading(windows.read()).active_workspace(space).is_some() {
-            return;
-        }
-        let first = self.reading(windows.read()).workspaces_on(space).next();
-        if let Some(id) = first {
-            self.set_active_workspace(windows, space, id);
-            return;
-        }
-        if self.effective_mode() == WorkspaceMode::Global
-            && self.reading(windows.read()).scope_ids(space).next().is_some()
-        {
-            self.repair_activation(windows, space);
-            return;
-        }
-        let count = self.settings.default_workspace_count.clamp(1, MAX_WORKSPACES);
-        let selected = self.settings.default_workspace.min(count - 1);
-        for index in 0..count {
-            let id = self.append_default_workspace(windows, space);
-            if index == selected {
-                self.set_activation(windows, space, SpaceActivation::showing(id));
+        use rift_core::workspaces::{Defaults, GlobalRepair, Initial, InitialFacts};
+        let reading = self.reading(windows.read());
+        let facts = if reading.active_workspace(space).is_some() {
+            InitialFacts::Shown
+        } else {
+            InitialFacts::Unshown {
+                first: reading.workspaces_on(space).next(),
+                repair: if self.effective_mode() == WorkspaceMode::Global
+                    && reading.scope_ids(space).next().is_some()
+                {
+                    GlobalRepair::Available
+                } else {
+                    GlobalRepair::Unavailable
+                },
+            }
+        };
+        let defaults = Defaults {
+            count: self.settings.default_workspace_count,
+            default: self.settings.default_workspace,
+            max: MAX_WORKSPACES,
+        };
+        match rift_core::workspaces::initial(facts, defaults) {
+            Initial::AlreadyShown => {}
+            Initial::ShowFirst(id) => {
+                self.set_active_workspace(windows, space, id);
+            }
+            Initial::RepairGlobal => self.repair_activation(windows, space),
+            Initial::CreateDefaults { count, selected } => {
+                for index in 0..count {
+                    let id = self.append_default_workspace(windows, space);
+                    if index == selected {
+                        self.set_activation(windows, space, SpaceActivation::showing(id));
+                    }
+                }
             }
         }
     }
@@ -2654,13 +2668,14 @@ impl WorkspaceStore {
         windows: &mut WindowsMut<'_>,
         source: SpaceId,
         workspace_id: VirtualWorkspaceId,
-    ) -> bool {
+    ) -> rift_core::workspaces::Activate {
+        use rift_core::workspaces::{Activate, ActivateRefusal};
         let Some(target) = self.reading(windows.read()).workspace_space(workspace_id) else {
-            return false;
+            return Activate::Refused(ActivateRefusal::Missing);
         };
         let previous = self.reading(windows.read()).active_workspace(source);
-        if !self.set_active_workspace(windows, target, workspace_id) {
-            return false;
+        if let Activate::Refused(why) = self.set_active_workspace(windows, target, workspace_id) {
+            return Activate::Refused(why);
         }
         if self.effective_mode() == WorkspaceMode::Global && source != target {
             self.update_activation(windows, target, |activation| {
@@ -2669,28 +2684,31 @@ impl WorkspaceStore {
                 }
             });
         }
-        true
+        Activate::Show
     }
 
+    /// Shows `workspace_id` on `space`, if it is listed there (the core decides).
     pub(crate) fn set_active_workspace(
         &mut self,
         windows: &mut WindowsMut<'_>,
         space: SpaceId,
         workspace_id: VirtualWorkspaceId,
-    ) -> bool {
+    ) -> rift_core::workspaces::Activate {
+        use rift_core::workspaces::Activate;
         trace_misc("set_active_workspace", || {
-            if self.reading(windows.read()).workspace_space(workspace_id) != Some(space) {
-                error!(
-                    ?workspace_id,
-                    ?space,
-                    "Attempted to activate a missing or foreign workspace"
-                );
-                return false;
+            let home = self.reading(windows.read()).workspace_space(workspace_id);
+            match rift_core::workspaces::activate(home, space) {
+                Activate::Refused(why) => {
+                    error!(?workspace_id, ?space, ?why, "Attempted to activate a workspace");
+                    Activate::Refused(why)
+                }
+                Activate::Show => {
+                    self.update_activation_or_default(windows, space, |activation| {
+                        activation.activate(workspace_id)
+                    });
+                    Activate::Show
+                }
             }
-            self.update_activation_or_default(windows, space, |activation| {
-                activation.activate(workspace_id)
-            });
-            true
         })
     }
 
@@ -3990,13 +4008,19 @@ mod tests {
             .create_workspace(&mut windows.view_mut(), space, Some("WS2".to_string()))
             .unwrap();
 
-        assert!(manager.set_active_workspace(&mut windows.view_mut(), space, ws1_id));
+        assert_eq!(
+            manager.set_active_workspace(&mut windows.view_mut(), space, ws1_id),
+            rift_core::workspaces::Activate::Show
+        );
         assert_eq!(
             manager.reading(windows.view()).active_workspace(space),
             Some(ws1_id)
         );
 
-        assert!(manager.set_active_workspace(&mut windows.view_mut(), space, ws2_id));
+        assert_eq!(
+            manager.set_active_workspace(&mut windows.view_mut(), space, ws2_id),
+            rift_core::workspaces::Activate::Show
+        );
         assert_eq!(
             manager.reading(windows.view()).active_workspace(space),
             Some(ws2_id)

@@ -989,6 +989,91 @@ pub mod plain {
     }
 }
 
+/// Whether a Space may be set to show a workspace: only one listed on that Space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activate {
+    Show,
+    Refused(ActivateRefusal),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivateRefusal {
+    /// The workspace is not listed.
+    Missing,
+    /// It is listed on another Space.
+    Foreign,
+}
+
+/// `home`: the workspace's Space, if it is listed.
+pub fn activate<S: PartialEq>(home: Option<S>, space: S) -> Activate {
+    match home {
+        None => Activate::Refused(ActivateRefusal::Missing),
+        Some(home) if home == space => Activate::Show,
+        Some(_) => Activate::Refused(ActivateRefusal::Foreign),
+    }
+}
+
+/// A Space's first showing, as its workspaces read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InitialFacts<K> {
+    /// It shows a workspace already.
+    Shown,
+    /// `first`: its first listed workspace, if any.
+    Unshown {
+        first: Option<K>,
+        repair: GlobalRepair,
+    },
+}
+
+/// Whether the Global mode can repair a Space's activation: its scope holds workspaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlobalRepair {
+    Available,
+    Unavailable,
+}
+
+/// The default workspace set's settings: how many, which one shows, and the cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Defaults {
+    pub count: usize,
+    pub default: usize,
+    pub max: usize,
+}
+
+/// Which workspace a Space first shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Initial<K> {
+    AlreadyShown,
+    ShowFirst(K),
+    RepairGlobal,
+    /// The default set is created, `selected` of its `count` shown.
+    CreateDefaults {
+        count: usize,
+        selected: usize,
+    },
+}
+
+pub fn initial<K>(facts: InitialFacts<K>, defaults: Defaults) -> Initial<K> {
+    match facts {
+        InitialFacts::Shown => Initial::AlreadyShown,
+        InitialFacts::Unshown { first: Some(first), .. } => Initial::ShowFirst(first),
+        InitialFacts::Unshown {
+            first: None,
+            repair: GlobalRepair::Available,
+        } => Initial::RepairGlobal,
+        InitialFacts::Unshown {
+            first: None,
+            repair: GlobalRepair::Unavailable,
+        } => {
+            let count = defaults.count.clamp(1, defaults.max);
+            Initial::CreateDefaults {
+                count,
+                selected: defaults.default.min(count - 1),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// Every kind reads only a choice of its own kind: any other is none (a twin's bug).
@@ -1454,5 +1539,78 @@ mod tests {
             None
         );
         assert_eq!(previous(Global, context, Some(2_u32), |_| None), None);
+    }
+}
+
+#[cfg(test)]
+mod first_showing_tests {
+    use super::*;
+
+    #[test]
+    fn a_space_shows_its_first_workspace_a_global_repair_or_the_defaults() {
+        assert_eq!(activate(Some(1u8), 1), Activate::Show);
+        assert_eq!(
+            activate(Some(2u8), 1),
+            Activate::Refused(ActivateRefusal::Foreign)
+        );
+        assert_eq!(
+            activate(None::<u8>, 1),
+            Activate::Refused(ActivateRefusal::Missing)
+        );
+        let defaults = Defaults { count: 4, default: 2, max: 10 };
+        assert_eq!(
+            initial(InitialFacts::<u8>::Shown, defaults),
+            Initial::AlreadyShown
+        );
+        assert_eq!(
+            initial(
+                InitialFacts::Unshown {
+                    first: Some(7u8),
+                    repair: GlobalRepair::Available
+                },
+                defaults
+            ),
+            Initial::ShowFirst(7)
+        );
+        assert_eq!(
+            initial(
+                InitialFacts::<u8>::Unshown {
+                    first: None,
+                    repair: GlobalRepair::Available
+                },
+                defaults
+            ),
+            Initial::RepairGlobal
+        );
+        assert_eq!(
+            initial(
+                InitialFacts::<u8>::Unshown {
+                    first: None,
+                    repair: GlobalRepair::Unavailable
+                },
+                defaults
+            ),
+            Initial::CreateDefaults { count: 4, selected: 2 }
+        );
+        assert_eq!(
+            initial(
+                InitialFacts::<u8>::Unshown {
+                    first: None,
+                    repair: GlobalRepair::Unavailable
+                },
+                Defaults { count: 0, default: 5, max: 10 }
+            ),
+            Initial::CreateDefaults { count: 1, selected: 0 }
+        );
+        assert_eq!(
+            initial(
+                InitialFacts::<u8>::Unshown {
+                    first: None,
+                    repair: GlobalRepair::Unavailable
+                },
+                Defaults { count: 50, default: 3, max: 10 }
+            ),
+            Initial::CreateDefaults { count: 10, selected: 3 }
+        );
     }
 }

@@ -474,6 +474,31 @@ impl<W: Copy + std::fmt::Debug + PartialEq> ModeAsk<W> for RefocusAsk<W> {
     }
 }
 
+/// What a layout-mode switch answers: the workspace's windows raised and its focus kept if it is
+/// shown, nothing more if it is hidden.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Relaid {
+    Shown,
+    Hidden,
+}
+
+pub fn relaid(shown: bool) -> Relaid { if shown { Relaid::Shown } else { Relaid::Hidden } }
+
+/// How a window rejoins the new mode's layout: a temporarily unavailable one sits out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rejoining {
+    Participates,
+    SitsOut,
+}
+
+pub fn rejoining(unavailable: bool) -> Rejoining {
+    if unavailable {
+        Rejoining::SitsOut
+    } else {
+        Rejoining::Participates
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -584,5 +609,18 @@ mod tests {
         assert_eq!(refocus(&[4u32], Some(2)), Selection::Restore(2));
         assert_eq!(refocus(&[], Some(2u32)), Selection::Fresh);
         assert_eq!(refocus(&[4u32], None), Selection::Fresh);
+    }
+}
+
+#[cfg(test)]
+mod relaid_tests {
+    use super::*;
+
+    #[test]
+    fn a_shown_switch_refreshes_and_an_unavailable_window_sits_out() {
+        assert_eq!(relaid(true), Relaid::Shown);
+        assert_eq!(relaid(false), Relaid::Hidden);
+        assert_eq!(rejoining(true), Rejoining::SitsOut);
+        assert_eq!(rejoining(false), Rejoining::Participates);
     }
 }

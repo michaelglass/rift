@@ -950,7 +950,7 @@ impl LayoutEngine {
         use rift_core::mode_switch::{
             Arrival, ModeSwitch, Selection, SwitchFacts, Unfloat, Widths,
         };
-        let facts = {
+        let (listed, facts) = {
             let Some(workspace) =
                 self.workspaces.reading(window_store).workspace_info(space, workspace_id)
             else {
@@ -977,7 +977,7 @@ impl LayoutEngine {
             );
             let floating =
                 unlaid.iter().copied().filter(|wid| self.floats.is_floating(*wid)).collect();
-            SwitchFacts {
+            let facts = SwitchFacts {
                 current: core_mode(workspace.layout_mode),
                 desired: core_mode(mode),
                 laid_out: laid(laid_out, selected),
@@ -988,7 +988,8 @@ impl LayoutEngine {
                 } else {
                     Widths::Free
                 },
-            }
+            };
+            (workspace_id, facts)
         };
         let plan = match Self::moding(&facts) {
             ModeSwitch::Unchanged => return false,
@@ -1008,15 +1009,21 @@ impl LayoutEngine {
             }
         }
 
-        let Some(workspace) = self.workspaces.workspaces.get_mut(workspace_id) else {
-            return false;
-        };
+        // `listed` was found by the one lookup above (`workspace_info`). The reference it handed
+        // back borrows the workspaces while the steps since needed the whole engine (native
+        // memory, floats, widths), so the workspace is found again by that key: nothing in
+        // between removes a workspace.
+        let workspace = &mut self.workspaces[listed];
         let new_layout = workspace.replace_layout_mode(mode, &self.layout_settings);
 
         for wid in plan.rejoin {
+            use rift_core::mode_switch::Rejoining;
             workspace.layout_system.update(WindowChange::Add(new_layout, wid, None));
-            if window_store.is_temporarily_unavailable(wid) {
-                workspace.layout_system.set_window_participation(wid, false);
+            match rift_core::mode_switch::rejoining(window_store.is_temporarily_unavailable(wid)) {
+                Rejoining::SitsOut => {
+                    workspace.layout_system.set_window_participation(wid, false);
+                }
+                Rejoining::Participates => {}
             }
         }
 
@@ -1434,7 +1441,10 @@ impl LayoutEngine {
         workspace_id: VirtualWorkspaceId,
         preferred_focus_window: Option<WindowId>,
     ) -> EventResponse {
-        if !self.workspaces.set_active_workspace(window_store, space, workspace_id) {
+        if let rift_core::workspaces::Activate::Refused(why) =
+            self.workspaces.set_active_workspace(window_store, space, workspace_id)
+        {
+            debug!(?why, ?workspace_id, ?space, "activation refused");
             return EventResponse::default();
         }
 
@@ -1502,7 +1512,10 @@ impl LayoutEngine {
             .workspace_space(id)
             .expect("a listed workspace has a Space");
         let shown_there = self.workspaces.reading(window_store.read()).active_workspace(space);
-        if !self.workspaces.set_active_workspace_from(window_store, command_space, id) {
+        if let rift_core::workspaces::Activate::Refused(why) =
+            self.workspaces.set_active_workspace_from(window_store, command_space, id)
+        {
+            debug!(?why, ?id, "activation refused");
             return EventResponse::default();
         }
         let arrival = ArrivalAsk {
@@ -2584,25 +2597,26 @@ impl LayoutEngine {
                 } else {
                     Floats::Tiles
                 };
-                let relocated = source_workspace
-                    .filter(|&source| source != target_workspace)
-                    .is_some_and(|source| {
-                        self.relocate_window_to_workspace(
-                            window_store,
-                            source,
-                            (space, target_workspace),
-                            wid,
-                            WindowRelocation::Observed,
-                        )
-                    });
+                use rift_core::event_routing::ObservedSource;
+                let observed =
+                    rift_core::event_routing::observed_source(source_workspace, &target_workspace);
+                let relocated = match observed {
+                    ObservedSource::Elsewhere(source) => self.relocate_window_to_workspace(
+                        window_store,
+                        source,
+                        (space, target_workspace),
+                        wid,
+                        WindowRelocation::Observed,
+                    ),
+                    ObservedSource::Here | ObservedSource::Discovered => false,
+                };
                 let outcome = if relocated {
                     Outcome::Relocated
                 } else {
                     Outcome::Stayed {
-                        source: if source_workspace.is_some() {
-                            Source::Known
-                        } else {
-                            Source::Discovered
+                        source: match observed {
+                            ObservedSource::Elsewhere(_) | ObservedSource::Here => Source::Known,
+                            ObservedSource::Discovered => Source::Discovered,
                         },
                         floats,
                         focus: focus.word(),
@@ -2662,19 +2676,31 @@ impl LayoutEngine {
                             target_workspace,
                             wid,
                         );
-                    if let (Some(previous), Some(layout)) = (
+                    use rift_core::event_routing::{Kept, Reselect};
+                    let kept = match (
                         previous_selection,
                         self.workspaces
                             .reading(window_store.read())
                             .active_layout(space, target_workspace),
-                    ) && self.workspaces[target_workspace]
-                        .layout_system
-                        .contains_window(layout, previous)
-                    {
-                        self.workspaces[target_workspace]
-                            .layout_system
-                            .focus(layout, Focus::Select(previous))
-                            .handled;
+                    ) {
+                        (Some(window), Some(layout))
+                            if self.workspaces[target_workspace]
+                                .layout_system
+                                .contains_window(layout, window) =>
+                        {
+                            Kept::Held { window, layout }
+                        }
+                        (Some(_), Some(_)) => Kept::Gone,
+                        _ => Kept::Nothing,
+                    };
+                    match rift_core::event_routing::reselect(kept) {
+                        Reselect::Select { window, layout } => {
+                            self.workspaces[target_workspace]
+                                .layout_system
+                                .focus(layout, Focus::Select(window))
+                                .handled;
+                        }
+                        Reselect::Nothing => {}
                     }
                 }
                 membership_changed |=
@@ -4114,27 +4140,18 @@ impl LayoutEngine {
                     }
                     None => self.floats.focused(),
                 };
-                let facts = match window
-                    .filter(|&window| window_store.read().can_move_assigned_window(window))
-                {
+                // The selector parsed once: "next" and "prev" step from the window's workspace.
+                let target = MoveTarget::parse(workspace);
+                let facts = match window.and_then(|window| {
+                    Some((window, window_store.read().movable_assignment(window)?))
+                }) {
                     None => MoveFacts::NoMovableWindow,
-                    Some(window) => {
-                        let from = window_store
-                            .read()
-                            .workspace_for_window(window)
-                            .expect("a movable window is assigned to a workspace");
+                    Some((window, from)) => {
                         match self.workspaces.reading(window_store.read()).workspace_space(from) {
                             None => MoveFacts::WorkspaceOnNoSpace,
                             Some(on) => {
-                                let to = match workspace {
-                                    WorkspaceSelector::Name(name)
-                                        if name == "next" || name == "prev" =>
-                                    {
-                                        let direction = if name == "next" {
-                                            Direction::Right
-                                        } else {
-                                            Direction::Left
-                                        };
+                                let to = match target {
+                                    MoveTarget::Step(direction) => {
                                         self.workspaces.reading(window_store.read()).step_workspace(
                                             WorkspaceContext {
                                                 space: on,
@@ -4145,7 +4162,7 @@ impl LayoutEngine {
                                             direction,
                                         )
                                     }
-                                    selector => self
+                                    MoveTarget::Selected(selector) => self
                                         .workspaces
                                         .reading(window_store.read())
                                         .resolve_workspace(context, selector)
@@ -4330,28 +4347,23 @@ impl LayoutEngine {
                     return EventResponse::default();
                 }
 
-                let is_active_workspace =
-                    self.workspaces.reading(window_store.read()).active_workspace(space)
-                        == Some(workspace_id);
-                let raise_windows = if is_active_workspace {
-                    self.workspaces
-                        .reading(window_store.read())
-                        .windows_in_active_workspace(window_store.read(), space)
-                } else {
-                    Vec::new()
-                };
-
-                EventResponse {
+                let relaid = EventResponse {
                     changed: true,
                     layout_space: Some(space),
-                    raise_windows,
-                    focus_window: if is_active_workspace {
-                        self.floats.focused()
-                    } else {
-                        None
-                    },
-
                     ..EventResponse::default()
+                };
+                let shown = self.workspaces.reading(window_store.read()).active_workspace(space)
+                    == Some(workspace_id);
+                match rift_core::mode_switch::relaid(shown) {
+                    rift_core::mode_switch::Relaid::Shown => EventResponse {
+                        raise_windows: self
+                            .workspaces
+                            .reading(window_store.read())
+                            .windows_in_active_workspace(window_store.read(), space),
+                        focus_window: self.floats.focused(),
+                        ..relaid
+                    },
+                    rift_core::mode_switch::Relaid::Hidden => relaid,
                 }
             }
             _ => EventResponse::default(),
@@ -5050,6 +5062,24 @@ fn system_mode(system: &LayoutSystemKind) -> rift_core::mode_switch::Mode {
 }
 
 /// Where a master-stack command acts: the master-stack system itself when the layout is one.
+/// A move's workspace selector, parsed once at the command's entry: "next" and "prev" step from
+/// the window's own workspace; anything else is resolved as a selector. Only this command reads
+/// them as steps (the protocol's selector stays a name for every other command).
+enum MoveTarget<'a> {
+    Step(Direction),
+    Selected(&'a WorkspaceSelector),
+}
+
+impl<'a> MoveTarget<'a> {
+    fn parse(selector: &'a WorkspaceSelector) -> Self {
+        match selector {
+            WorkspaceSelector::Name(name) if name == "next" => MoveTarget::Step(Direction::Right),
+            WorkspaceSelector::Name(name) if name == "prev" => MoveTarget::Step(Direction::Left),
+            selector => MoveTarget::Selected(selector),
+        }
+    }
+}
+
 fn master_place(
     workspaces: &mut WorkspaceStore,
     place: rift_core::routing::Place<At>,
