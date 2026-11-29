@@ -1697,23 +1697,39 @@ pub enum FloatHome<H> {
     Workspace(H),
 }
 
-/// What unfloating a window does about the tiling tree.
+/// A window being unfloated, as its own workspace reads it (never the command's Space: macOS's
+/// active display can move while the window keeps rift's focus).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnfloatFacts<K, L> {
+    Unassigned,
+    /// Its workspace has no active layout.
+    Unlaid,
+    Laid {
+        workspace: K,
+        layout: L,
+    },
+}
+
+/// What unfloating a window does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejoin<K, L> {
-    /// The command's Space shows no workspace for it: nothing happens, the window stays floating.
-    Nothing,
-    /// No Space, or its workspace has no layout: it only leaves the floating set.
-    Unmark,
+    /// It stays floating: there is no tree for it to rejoin.
+    Refused(RejoinRefusal),
     /// It rejoins its workspace's tree, then leaves the floating set.
     Tree { workspace: K, layout: L },
 }
 
-/// `home`: the workspace, and its active layout on the Space if it has one.
-pub fn rejoin<K, L>(home: FloatHome<(K, Option<L>)>) -> Rejoin<K, L> {
-    match home {
-        FloatHome::NoWorkspace => Rejoin::Nothing,
-        FloatHome::NoSpace | FloatHome::Workspace((_, None)) => Rejoin::Unmark,
-        FloatHome::Workspace((workspace, Some(layout))) => Rejoin::Tree { workspace, layout },
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RejoinRefusal {
+    Unassigned,
+    WorkspaceHasNoLayout,
+}
+
+pub fn rejoin<K, L>(facts: UnfloatFacts<K, L>) -> Rejoin<K, L> {
+    match facts {
+        UnfloatFacts::Unassigned => Rejoin::Refused(RejoinRefusal::Unassigned),
+        UnfloatFacts::Unlaid => Rejoin::Refused(RejoinRefusal::WorkspaceHasNoLayout),
+        UnfloatFacts::Laid { workspace, layout } => Rejoin::Tree { workspace, layout },
     }
 }
 
@@ -2117,15 +2133,17 @@ mod body_tests {
         assert_eq!(geometry_clear(Focus::Tiled(1u8)), GeometryClear::Clear(1));
         assert_eq!(geometry_clear(Focus::<u8>::Unfocused), GeometryClear::Nothing);
         assert_eq!(
-            rejoin(FloatHome::<(u8, Option<char>)>::NoWorkspace),
-            Rejoin::Nothing
+            rejoin(UnfloatFacts::<u8, char>::Unassigned),
+            Rejoin::Refused(RejoinRefusal::Unassigned)
         );
-        assert_eq!(rejoin(FloatHome::<(u8, Option<char>)>::NoSpace), Rejoin::Unmark);
-        assert_eq!(rejoin(FloatHome::Workspace((1u8, None::<char>))), Rejoin::Unmark);
-        assert_eq!(rejoin(FloatHome::Workspace((1u8, Some('L')))), Rejoin::Tree {
-            workspace: 1,
-            layout: 'L'
-        });
+        assert_eq!(
+            rejoin(UnfloatFacts::<u8, char>::Unlaid),
+            Rejoin::Refused(RejoinRefusal::WorkspaceHasNoLayout)
+        );
+        assert_eq!(
+            rejoin(UnfloatFacts::Laid { workspace: 1u8, layout: 'L' }),
+            Rejoin::Tree { workspace: 1, layout: 'L' }
+        );
         assert_eq!(floated(FloatFacts::<u8, char>::Unassigned), Floated::MarkOnly);
         let assigned =
             |options, frame| floated(FloatFacts::Assigned { workspace: 1u8, options, frame });

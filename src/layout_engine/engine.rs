@@ -3474,8 +3474,8 @@ impl LayoutEngine {
         options: ToggleWindowFloatingOptions,
     ) -> EventResponse {
         use rift_core::routing::{
-            FloatFacts, FloatHome, FloatOptions, Floated, GeometryClear, Rejoin, Requested,
-            SpaceMode, ToggleFloat,
+            FloatFacts, FloatOptions, Floated, GeometryClear, Rejoin, Requested, SpaceMode,
+            ToggleFloat, UnfloatFacts,
         };
         match rift_core::routing::geometry_clear(focus) {
             GeometryClear::Clear(window) => window_store.clear_floating_display_geometry(window),
@@ -3491,21 +3491,21 @@ impl LayoutEngine {
         match Self::routing(rift_core::routing::ToggleFloatAsk { mode, focus }) {
             ToggleFloat::Refused(_) => {}
             ToggleFloat::Unfloat(wid) => {
-                let home = match self.float_home(window_store.read(), space, wid) {
-                    FloatHome::NoSpace => FloatHome::NoSpace,
-                    FloatHome::NoWorkspace => FloatHome::NoWorkspace,
-                    FloatHome::Workspace(workspace) => FloatHome::Workspace((
-                        workspace,
-                        space.and_then(|space| {
-                            self.workspaces
-                                .reading(window_store.read())
-                                .active_layout(space, workspace)
-                        }),
-                    )),
+                // The window rejoins its own workspace's tree, whichever display the command came
+                // from: macOS's active display can move (to another display's desktop, say) while
+                // the window keeps rift's focus.
+                let facts = match window_store.read().workspace_for_window(wid) {
+                    None => UnfloatFacts::Unassigned,
+                    Some(workspace) => match self.workspaces[workspace].active_layout() {
+                        None => UnfloatFacts::Unlaid,
+                        Some(layout) => UnfloatFacts::Laid { workspace, layout },
+                    },
                 };
-                match rift_core::routing::rejoin(home) {
-                    Rejoin::Nothing => return EventResponse::default(),
-                    Rejoin::Unmark => {}
+                match rift_core::routing::rejoin(facts) {
+                    Rejoin::Refused(reason) => {
+                        debug!(?reason, ?wid, "unfloat refused");
+                        return EventResponse::default();
+                    }
                     Rejoin::Tree { workspace, layout } => {
                         self.workspaces[workspace]
                             .layout_system

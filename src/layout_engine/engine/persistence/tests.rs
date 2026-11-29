@@ -1359,3 +1359,68 @@ fn a_strip_scroll_within_the_strip_resets_the_run() {
     );
     assert_eq!(engine.scroll_boundary, None);
 }
+
+/// Unfloating rejoins the window's own workspace's tree, whichever display the command came from:
+/// macOS's active display can move (a click on another display's desktop) while the window keeps
+/// rift's focus. (Upstream added it to the command display's active workspace's tree instead,
+/// a workspace the window is not assigned to.)
+#[test]
+fn unfloating_rejoins_the_windows_own_tree_from_another_displays_command() {
+    let settings = VirtualWorkspaceSettings::default();
+    let (left, right) = (SpaceId::new(913), SpaceId::new(914));
+    let (mut engine, mut store) = fresh(&settings, &[(left, "left"), (right, "right")]);
+    let (home, other) = (
+        ws(&engine, store.view(), left, 0),
+        ws(&engine, store.view(), right, 0),
+    );
+    let window = win(9, 1);
+    open(&mut engine, &mut store.view_mut(), home, window);
+    let toggle = |engine: &mut LayoutEngine, store: &mut OwnedWindows, space| {
+        let _ = engine.handle_command(
+            &mut store.view_mut(),
+            Some(space),
+            &[left, right],
+            &HashMap::default(),
+            rift_protocol::LayoutCommand::ToggleWindowFloating,
+        );
+    };
+    engine.floats.set_focused(Some(window));
+    toggle(&mut engine, &mut store, left);
+    assert!(engine.floats.is_floating(window), "floated");
+    toggle(&mut engine, &mut store, right);
+    assert!(!engine.floats.is_floating(window), "unfloated");
+    assert_eq!(
+        tree(&engine, home),
+        vec![window],
+        "back in its own workspace's tree"
+    );
+    assert_eq!(
+        tree(&engine, other),
+        Vec::<WindowId>::new(),
+        "not in the other display's"
+    );
+}
+
+/// An unfloat with no tree to rejoin is refused: the window stays floating (upstream unmarked it,
+/// leaving it in neither the floating set nor any tree).
+#[test]
+fn an_unfloat_with_no_tree_to_rejoin_leaves_the_window_floating() {
+    let settings = VirtualWorkspaceSettings::default();
+    let space = SpaceId::new(915);
+    let (mut engine, mut store) = fresh(&settings, &[(space, "display")]);
+    let window = win(9, 1);
+    store.view_mut().insert_manageable_window(window, live_state(window));
+    engine.floats.add_floating(window);
+    engine.floats.set_focused(Some(window));
+    let _ = engine.handle_command(
+        &mut store.view_mut(),
+        None,
+        &[space],
+        &HashMap::default(),
+        rift_protocol::LayoutCommand::ToggleWindowFloating,
+    );
+    assert!(
+        engine.floats.is_floating(window),
+        "no workspace: it stays floating"
+    );
+}

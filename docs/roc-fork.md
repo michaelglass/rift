@@ -2816,6 +2816,15 @@ empties the master area. The fork matches upstream main and keeps the behaviour 
 tests: rift's one caller passes no group output, and the bar comes through
 `collect_group_containers`. The fork keeps it as upstream has it (the lead's ruling).
 
+**Upstream candidate (fixed in the fork 2026-11-29):** unfloating a window keys on the command
+Space, not the window's own workspace. macOS's active display can move while the window keeps
+rift's focus (a click on another display's desktop sends no `WindowFocused`), so an unfloat from
+there adds the window to that display's active workspace's tree, a workspace it is not assigned
+to. With no command Space, or no layout, it is unmarked into neither the floating set nor any
+tree. Shown by `unfloating_rejoins_the_windows_own_tree_from_another_displays_command`, which
+failed first. The fork rejoins the window's own workspace's tree, or refuses by name
+(`RejoinRefusal::{Unassigned, WorkspaceHasNoLayout}`) and leaves it floating.
+
 **Upstream candidate:** `rift-cli`'s help example `rift-cli execute window resize-by --amount
 -0.10` fails: clap reads `-0.10` as a flag; `--amount=-0.10` works. Not fixed in the fork.
 
