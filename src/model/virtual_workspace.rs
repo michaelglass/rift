@@ -1227,6 +1227,17 @@ impl SavedWorkspaces {
     }
 }
 
+/// The settings as the store reads them, parsed once where it takes them: a workspace rule's
+/// `display = []` names no display (the schema's "ordered display preferences", the validation's
+/// "must contain" ones), so every reader sees it as unset, as the ignored-display warning did.
+fn parsed_settings(config: &VirtualWorkspaceSettings) -> VirtualWorkspaceSettings {
+    let mut settings = config.clone();
+    for rule in &mut settings.workspace_rules {
+        rule.display = rule.display.take().filter(|display| !display.is_empty());
+    }
+    settings
+}
+
 /// A rule's `display` only applies in global mode; say so rather than ignore it silently.
 fn warn_on_ignored_display_rules(config: &VirtualWorkspaceSettings) {
     if config.mode == WorkspaceMode::Global {
@@ -2250,7 +2261,7 @@ impl WorkspaceStore {
         Self {
             workspaces: Catalog::default(),
             single_display: false,
-            settings: config.clone(),
+            settings: parsed_settings(config),
             layout_settings: layout_settings.clone(),
         }
     }
@@ -2263,7 +2274,7 @@ impl WorkspaceStore {
         plan: WorkspaceSettingsPlan,
     ) {
         warn_on_ignored_display_rules(config);
-        self.settings = config.clone();
+        self.settings = parsed_settings(config);
         self.layout_settings = layout_settings.clone();
         for (id, name) in plan.names {
             self[id].name = name;
@@ -5140,5 +5151,44 @@ mod tests {
 
         assert_eq!(hidden.origin.y, primary.max().y - 1.0);
         assert_eq!(hidden.origin.x, primary.origin.x - frame.size.width + 1.0);
+    }
+
+    /// `display = []` on a workspace rule names no display: an earlier rule's display for the same
+    /// workspace still applies (an empty list read as a display hid it, while the ignored-display
+    /// warning read it as none).
+    #[test]
+    fn an_empty_display_list_is_no_preference() {
+        let (a, b) = (SpaceId::new(61), SpaceId::new(62));
+        let settings = VirtualWorkspaceSettings {
+            mode: WorkspaceMode::Global,
+            default_workspace_count: 2,
+            workspace_names: vec![],
+            workspace_rules: vec![
+                WorkspaceLayoutRule {
+                    workspace: WorkspaceSelector::Index(0),
+                    layout: None,
+                    display: Some(vec!["right".into()]),
+                },
+                WorkspaceLayoutRule {
+                    workspace: WorkspaceSelector::Index(0),
+                    layout: None,
+                    display: Some(vec![]),
+                },
+            ],
+            ..Default::default()
+        };
+        let mut store = WorkspaceStore::new_with_config(&settings, &LayoutSettings::default());
+        let mut windows = OwnedWindows::default();
+        store.ensure_visible_spaces(&mut windows.view_mut(), &[a, b], 2, |display| {
+            (display == ["right".to_string()]).then_some(b)
+        });
+        let first = store.reading(windows.view()).catalog().next().unwrap();
+        let displays: Vec<(VirtualWorkspaceId, Vec<String>)> = store
+            .reading(windows.view())
+            .rule_displays()
+            .map(|(id, display)| (id, display.to_vec()))
+            .collect();
+        assert_eq!(displays, vec![(first, vec!["right".to_string()])]);
+        assert_eq!(store.reading(windows.view()).workspace_space(first), Some(b));
     }
 }

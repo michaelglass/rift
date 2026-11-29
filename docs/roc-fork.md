@@ -2994,6 +2994,14 @@ moving without a `WindowFocused` (a click on another display's desktop, or an un
 tests drive the engine with the two apart; that the reactor parts them is read from the code, not
 run. Case 5 drives the reactor's drop handler with the window unadmitted at the release.
 
+**Upstream candidate (fixed in the fork 2026-11-29):** a workspace rule's `display = []` is read
+two ways: the ignored-display warning reads it as no display, but `rule_displays`, the global
+allocation's pins and the reactor's re-homing read it as a display, so on a later rule it hides an
+earlier rule's display for the same workspace (the last matching rule with a display wins).
+Shown by `an_empty_display_list_is_no_preference`, which failed first. The fork parses an empty
+list as no display where the store takes its settings; the schema calls the list ordered
+preferences and the validation warns an empty one must contain some.
+
 **Upstream candidate:** `rift-cli`'s help example `rift-cli execute window resize-by --amount
 -0.10` fails: clap reads `-0.10` as a flag; `--amount=-0.10` works. Not fixed in the fork.
 
