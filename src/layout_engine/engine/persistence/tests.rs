@@ -1462,3 +1462,31 @@ fn entering_fullscreen_from_another_displays_command_saves_the_frame_at_home() {
     );
     assert!(engine.floats.get(home, window).is_some(), "saved at home");
 }
+
+/// The floating toggle's floating-mode refusal reads the window's own workspace, not the command
+/// display's.
+#[test]
+fn the_floating_toggle_reads_the_windows_own_workspace_mode() {
+    let settings = VirtualWorkspaceSettings::default();
+    let (left, right) = (SpaceId::new(918), SpaceId::new(919));
+    let (mut engine, mut store) = fresh(&settings, &[(left, "left"), (right, "right")]);
+    let (home, other) = (
+        ws(&engine, store.view(), left, 0),
+        ws(&engine, store.view(), right, 0),
+    );
+    engine.switch_workspace_layout_mode(store.view(), right, other, LayoutMode::Floating);
+    let window = win(9, 1);
+    open(&mut engine, &mut store.view_mut(), home, window);
+    engine.floats.set_focused(Some(window));
+    let _ = engine.handle_command(
+        &mut store.view_mut(),
+        Some(right),
+        &[left, right],
+        &HashMap::default(),
+        rift_protocol::LayoutCommand::ToggleWindowFloating,
+    );
+    assert!(
+        engine.floats.is_floating(window),
+        "its own workspace tiles: it floats"
+    );
+}

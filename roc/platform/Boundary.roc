@@ -1128,7 +1128,7 @@ Boundary := [].{
 
 	ModePlaceWire := [Placeless(PlacelessWire), OfMode, AnotherMode]
 
-	SpaceModeWire := [Floating, Tiling]
+	HomeModeWire := [Floating, NotFloating]
 
 	FullscreenFocusWire := [Floating(MaybeFloatFullscreen), NotFloating]
 
@@ -1140,7 +1140,7 @@ Boundary := [].{
 
 	MaybeRun := [NoRun, Run(F64)]
 
-	ToggleFloatQuestion := { mode : SpaceModeWire, focus : FocusWire }
+	ToggleFloatQuestion := [Unfocused, Floating(HomeModeWire), Tiled(HomeModeWire)]
 
 	FullscreenRouteQuestion := { focus : FullscreenFocusWire, asked : FloatFullscreen, place : PlaceWire }
 

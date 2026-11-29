@@ -4779,7 +4779,7 @@ pub(crate) fn engine_route_question(
 ) -> abi::BoundaryRouteQuestion {
     use abi::BoundaryRouteQuestionTag as Tag;
     use rift_core::routing::{
-        CyclePlace, FullscreenFocus, ModePlace, RouteQuestion as Q, SelectCommand, SpaceMode,
+        CyclePlace, Focus, FullscreenFocus, HomeMode, ModePlace, RouteQuestion as Q, SelectCommand,
         Toward,
     };
     match question {
@@ -4793,17 +4793,35 @@ pub(crate) fn engine_route_question(
             BoundaryRouteQuestionPayload.scroll(command_kind_wire(kind)),
             Tag::Scroll
         ),
-        Q::ToggleFloat(mode, focus) => union!(
-            BoundaryRouteQuestion,
-            BoundaryRouteQuestionPayload.toggle_float(abi::BoundaryToggleFloatQuestion {
-                mode: match mode {
-                    SpaceMode::Floating => abi::BoundarySpaceModeWire::Floating,
-                    SpaceMode::Tiling => abi::BoundarySpaceModeWire::Tiling,
-                },
-                focus: focus_wire(focus),
-            }),
-            Tag::ToggleFloat
-        ),
+        Q::ToggleFloat(focus) => {
+            use abi::BoundaryToggleFloatQuestionTag as K;
+            let mode = |mode| match mode {
+                HomeMode::Floating => abi::BoundaryHomeModeWire::Floating,
+                HomeMode::NotFloating => abi::BoundaryHomeModeWire::NotFloating,
+            };
+            let question = match focus {
+                Focus::Unfocused => union!(
+                    BoundaryToggleFloatQuestion,
+                    BoundaryToggleFloatQuestionPayload.unfocused,
+                    K::Unfocused
+                ),
+                Focus::Floating(m) => union!(
+                    BoundaryToggleFloatQuestion,
+                    BoundaryToggleFloatQuestionPayload.floating(mode(m)),
+                    K::Floating
+                ),
+                Focus::Tiled(m) => union!(
+                    BoundaryToggleFloatQuestion,
+                    BoundaryToggleFloatQuestionPayload.tiled(mode(m)),
+                    K::Tiled
+                ),
+            };
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.toggle_float(question),
+                Tag::ToggleFloat
+            )
+        }
         Q::Fullscreen(focus, asked, place) => {
             let focus = match focus {
                 FullscreenFocus::Floating((), now) => {

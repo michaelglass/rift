@@ -16,14 +16,12 @@ EngineRoutes := [].{
 					_ => Scroll(Reset)
 				}
 			ToggleFloat(q) =>
-				match q.mode {
-					Floating => ToggleFloat(Refused(WorkspaceIsFloatingMode))
-					Tiling =>
-						match q.focus {
-							Unfocused => ToggleFloat(Refused(Unfocused))
-							Floating => ToggleFloat(Unfloat)
-							Tiled => ToggleFloat(Float)
-						}
+				match q {
+					Unfocused => ToggleFloat(Refused(Unfocused))
+					Floating(Floating) => ToggleFloat(Refused(WorkspaceIsFloatingMode))
+					Tiled(Floating) => ToggleFloat(Refused(WorkspaceIsFloatingMode))
+					Floating(NotFloating) => ToggleFloat(Unfloat)
+					Tiled(NotFloating) => ToggleFloat(Float)
 				}
 			Fullscreen(q) =>
 				match q.focus {

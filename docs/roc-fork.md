@@ -2831,6 +2831,13 @@ path as the unfloat above) it goes under that display's workspace, where nothing
 Shown by `entering_fullscreen_from_another_displays_command_saves_the_frame_at_home`, which failed
 first. The fork saves it under the window's own workspace.
 
+**Upstream candidate (fixed in the fork 2026-11-29):** the floating toggle's floating-mode
+refusal reads the command Space's workspace, so from another display (the same path as the two
+above) a window on a tiling workspace cannot be floated while that display floats, and a window on
+a floating-mode workspace is floated out of a tree it is not in when the command comes from a
+tiling display. Shown by `the_floating_toggle_reads_the_windows_own_workspace_mode`, which failed
+first. The fork reads the window's own workspace's mode, carried inside the focus.
+
 **Upstream candidate:** `rift-cli`'s help example `rift-cli execute window resize-by --amount
 -0.10` fails: clap reads `-0.10` as a flag; `--amount=-0.10` works. Not fixed in the fork.
 

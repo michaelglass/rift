@@ -179,11 +179,13 @@ pub fn placed<L>(place: Place<L>) -> Placed<L> {
     }
 }
 
-/// Whether the command Space's workspace is in the floating mode (its windows float already).
+/// Whether the focused window's own workspace is in the floating mode (its windows float
+/// already), or not: it tiles, or the window is in no workspace. Never the command Space's
+/// workspace: macOS's active display can move while the window keeps rift's focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpaceMode {
+pub enum HomeMode {
     Floating,
-    Tiling,
+    NotFloating,
 }
 
 /// A floating toggle's route.
@@ -205,16 +207,15 @@ pub enum ToggleFloatRefusal {
 
 /// A floating toggle: refused in the floating mode or with no focus; else the focused window
 /// floats, or rejoins a tree if it floats already.
-pub fn toggle_float<W>(mode: SpaceMode, focus: Focus<W>) -> ToggleFloat<W> {
-    match (mode, focus) {
-        (SpaceMode::Floating, _) => {
+/// `focus`: the focused window, with its own workspace's mode.
+pub fn toggle_float<W>(focus: Focus<(W, HomeMode)>) -> ToggleFloat<W> {
+    match focus {
+        Focus::Unfocused => ToggleFloat::Refused(ToggleFloatRefusal::Unfocused),
+        Focus::Floating((_, HomeMode::Floating)) | Focus::Tiled((_, HomeMode::Floating)) => {
             ToggleFloat::Refused(ToggleFloatRefusal::WorkspaceIsFloatingMode)
         }
-        (SpaceMode::Tiling, Focus::Unfocused) => {
-            ToggleFloat::Refused(ToggleFloatRefusal::Unfocused)
-        }
-        (SpaceMode::Tiling, Focus::Floating(w)) => ToggleFloat::Unfloat(w),
-        (SpaceMode::Tiling, Focus::Tiled(w)) => ToggleFloat::Float(w),
+        Focus::Floating((w, HomeMode::NotFloating)) => ToggleFloat::Unfloat(w),
+        Focus::Tiled((w, HomeMode::NotFloating)) => ToggleFloat::Float(w),
     }
 }
 
@@ -498,7 +499,7 @@ pub fn boundary(run: Option<f64>, excess: f64, threshold: f64) -> Boundary {
 pub enum RouteQuestion {
     Forgets(CommandKind),
     Scroll(CommandKind),
-    ToggleFloat(SpaceMode, Focus<()>),
+    ToggleFloat(Focus<HomeMode>),
     Fullscreen(FullscreenFocus<()>, FullscreenKind, Place<()>),
     FocusFloating(Focus<()>, Place<()>),
     Cycle(Focus<()>, CyclePlace<(), ()>),
@@ -587,7 +588,9 @@ pub fn choose_route(question: RouteQuestion) -> RouteChoice {
     match question {
         Q::Forgets(kind) => RouteChoice::Forgets(forgets(kind)),
         Q::Scroll(kind) => RouteChoice::Scroll(scroll(kind)),
-        Q::ToggleFloat(mode, focus) => RouteChoice::ToggleFloat(toggle_float(mode, focus)),
+        Q::ToggleFloat(focus) => {
+            RouteChoice::ToggleFloat(toggle_float(focus.map(|mode| ((), mode))))
+        }
         Q::Fullscreen(focus, asked, place) => {
             RouteChoice::Fullscreen(fullscreen(focus, asked, place))
         }
@@ -633,6 +636,14 @@ pub fn choose_route(question: RouteQuestion) -> RouteChoice {
 }
 
 impl<W> Focus<W> {
+    pub fn map<V>(self, f: impl FnOnce(W) -> V) -> Focus<V> {
+        match self {
+            Focus::Unfocused => Focus::Unfocused,
+            Focus::Floating(w) => Focus::Floating(f(w)),
+            Focus::Tiled(w) => Focus::Tiled(f(w)),
+        }
+    }
+
     /// The focus as a word: what it is, not which window.
     pub fn word(&self) -> Focus<()> {
         match self {
@@ -856,9 +867,18 @@ impl RouteAsk for NextInCycleAsk {
     }
 }
 
-pub struct ToggleFloatAsk<W> {
-    pub mode: SpaceMode,
-    pub focus: Focus<W>,
+/// The focused window, with its own workspace's mode.
+pub struct ToggleFloatAsk<W>(pub Focus<(W, HomeMode)>);
+
+impl<W> ToggleFloatAsk<W> {
+    /// The focus with the mode, the window left behind.
+    fn modes(&self) -> Focus<HomeMode> {
+        match &self.0 {
+            Focus::Unfocused => Focus::Unfocused,
+            Focus::Floating((_, mode)) => Focus::Floating(*mode),
+            Focus::Tiled((_, mode)) => Focus::Tiled(*mode),
+        }
+    }
 }
 
 impl<W> RouteAsk for ToggleFloatAsk<W> {
@@ -867,22 +887,22 @@ impl<W> RouteAsk for ToggleFloatAsk<W> {
 
     route_word!(ToggleFloat, ToggleFloat<()>);
 
-    fn question(&self) -> RouteQuestion { RouteQuestion::ToggleFloat(self.mode, self.focus.word()) }
+    fn question(&self) -> RouteQuestion { RouteQuestion::ToggleFloat(self.modes()) }
 
-    fn word(&self) -> ToggleFloat<()> { toggle_float(self.mode, self.focus.word()) }
+    fn word(&self) -> ToggleFloat<()> { toggle_float(self.modes().map(|mode| ((), mode))) }
 
-    fn answer(self) -> ToggleFloat<W> { toggle_float(self.mode, self.focus) }
+    fn answer(self) -> ToggleFloat<W> { toggle_float(self.0) }
 
     fn fill(self, word: ToggleFloat<()>) -> Result<ToggleFloat<W>, Self> {
-        match (word, self.focus) {
+        match (word, self.0) {
             (ToggleFloat::Refused(why), _) => Ok(ToggleFloat::Refused(why)),
-            (ToggleFloat::Float(()), Focus::Floating(w) | Focus::Tiled(w)) => {
+            (ToggleFloat::Float(()), Focus::Floating((w, _)) | Focus::Tiled((w, _))) => {
                 Ok(ToggleFloat::Float(w))
             }
-            (ToggleFloat::Unfloat(()), Focus::Floating(w) | Focus::Tiled(w)) => {
+            (ToggleFloat::Unfloat(()), Focus::Floating((w, _)) | Focus::Tiled((w, _))) => {
                 Ok(ToggleFloat::Unfloat(w))
             }
-            (_, focus) => Err(Self { mode: self.mode, focus }),
+            (_, focus) => Err(Self(focus)),
         }
     }
 }
@@ -1868,19 +1888,24 @@ mod tests {
     #[test]
     fn the_floating_toggle_floats_unfloats_or_says_why_not() {
         use ToggleFloatRefusal::*;
+        let with = |mode| TILED.map(|w| (w, mode));
         assert_eq!(
-            toggle_float(SpaceMode::Floating, TILED),
+            toggle_float(with(HomeMode::Floating)),
             ToggleFloat::Refused(WorkspaceIsFloatingMode)
         );
         assert_eq!(
-            toggle_float(SpaceMode::Tiling, UNFOCUSED),
+            toggle_float(FLOATING.map(|w| (w, HomeMode::Floating))),
+            ToggleFloat::Refused(WorkspaceIsFloatingMode)
+        );
+        assert_eq!(
+            toggle_float(UNFOCUSED.map(|w| (w, HomeMode::NotFloating))),
             ToggleFloat::Refused(Unfocused)
         );
         assert_eq!(
-            toggle_float(SpaceMode::Tiling, FLOATING),
+            toggle_float(FLOATING.map(|w| (w, HomeMode::NotFloating))),
             ToggleFloat::Unfloat(1)
         );
-        assert_eq!(toggle_float(SpaceMode::Tiling, TILED), ToggleFloat::Float(1));
+        assert_eq!(toggle_float(with(HomeMode::NotFloating)), ToggleFloat::Float(1));
     }
 
     #[test]

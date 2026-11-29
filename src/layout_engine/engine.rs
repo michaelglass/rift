@@ -3057,13 +3057,12 @@ impl LayoutEngine {
             }
             LayoutCommand::ToggleWindowFloating => self.toggle_float(
                 window_store,
-                space,
                 visible_space_frames,
                 focus,
                 ToggleWindowFloatingOptions::default(),
             ),
             LayoutCommand::ToggleWindowFloatingWithOptions(options) => {
-                self.toggle_float(window_store, space, visible_space_frames, focus, options)
+                self.toggle_float(window_store, visible_space_frames, focus, options)
             }
             LayoutCommand::ToggleFullscreen => {
                 self.toggle_fullscreen(window_store, focus, place, FloatingFullscreenKind::Full)
@@ -3442,27 +3441,34 @@ impl LayoutEngine {
     fn toggle_float(
         &mut self,
         window_store: &mut WindowsMut<'_>,
-        space: Option<SpaceId>,
         visible_space_frames: &HashMap<SpaceId, CGRect>,
         focus: rift_core::routing::Focus<WindowId>,
         options: ToggleWindowFloatingOptions,
     ) -> EventResponse {
         use rift_core::routing::{
-            FloatFacts, FloatOptions, Floated, GeometryClear, Rejoin, Requested, SpaceMode,
+            FloatFacts, FloatOptions, Floated, GeometryClear, HomeMode, Rejoin, Requested,
             ToggleFloat, UnfloatFacts,
         };
         match rift_core::routing::geometry_clear(focus) {
             GeometryClear::Clear(window) => window_store.clear_floating_display_geometry(window),
             GeometryClear::Nothing => {}
         }
-        let mode = if space.is_some_and(|space| {
-            self.active_layout_mode_at(window_store.read(), space) == LayoutMode::Floating
-        }) {
-            SpaceMode::Floating
-        } else {
-            SpaceMode::Tiling
-        };
-        match Self::routing(rift_core::routing::ToggleFloatAsk { mode, focus }) {
+        // The focused window's own workspace's mode, whichever display the command came from.
+        let focus = focus.map(|window| {
+            let floating =
+                window_store.read().workspace_for_window(window).is_some_and(|workspace| {
+                    self.workspaces[workspace].layout_mode() == LayoutMode::Floating
+                });
+            (
+                window,
+                if floating {
+                    HomeMode::Floating
+                } else {
+                    HomeMode::NotFloating
+                },
+            )
+        });
+        match Self::routing(rift_core::routing::ToggleFloatAsk(focus)) {
             ToggleFloat::Refused(_) => {}
             ToggleFloat::Unfloat(wid) => {
                 // The window rejoins its own workspace's tree, whichever display the command came
@@ -5926,10 +5932,7 @@ mod tests {
             Scroll::Carry
         );
         assert_eq!(
-            LayoutEngine::routing(ToggleFloatAsk {
-                mode: SpaceMode::Tiling,
-                focus: Focus::Tiled(w)
-            }),
+            LayoutEngine::routing(ToggleFloatAsk(Focus::Tiled((w, HomeMode::NotFloating)))),
             ToggleFloat::Float(w)
         );
         assert_eq!(

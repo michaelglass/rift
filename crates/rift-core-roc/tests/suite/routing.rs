@@ -7,9 +7,9 @@ use std::collections::HashSet;
 use rift_core::floats::FullscreenKind;
 use rift_core::mode_switch::Mode;
 use rift_core::routing::{
-    Across, CommandKind as K, CyclePlace, Focus, Follow, FullscreenFocus, ModePlace, MoveFacts,
-    Naming, Place, Placeable, Placeless, Remaining, RouteQuestion as Q, SelectCommand, Shown,
-    SpaceMode, StepFacts, Toward, Which, choose_route,
+    Across, CommandKind as K, CyclePlace, Focus, Follow, FullscreenFocus, HomeMode, ModePlace,
+    MoveFacts, Naming, Place, Placeable, Placeless, Remaining, RouteQuestion as Q, SelectCommand,
+    Shown, StepFacts, Toward, Which, choose_route,
 };
 
 /// xorshift64*: deterministic, no dependency.
@@ -128,14 +128,14 @@ impl Rng {
         match self.below(22) {
             0 => Q::Forgets(KINDS[self.below(39) as usize]),
             1 => Q::Scroll(KINDS[self.below(39) as usize]),
-            2 => Q::ToggleFloat(
-                if self.below(4) == 0 {
-                    SpaceMode::Floating
+            2 => {
+                let mode = if self.below(4) == 0 {
+                    HomeMode::Floating
                 } else {
-                    SpaceMode::Tiling
-                },
-                self.focus(),
-            ),
+                    HomeMode::NotFloating
+                };
+                Q::ToggleFloat(self.focus().map(|()| mode))
+            }
             3 => Q::Fullscreen(
                 if self.coin() {
                     FullscreenFocus::Floating((), self.coin().then(|| self.kind()))
