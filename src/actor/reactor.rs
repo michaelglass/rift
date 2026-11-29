@@ -6987,7 +6987,7 @@ impl Reactor {
         };
 
         let last_modes = &self.notification_manager.last_layout_modes_by_space;
-        let mut modes: Vec<(SpaceId, crate::layout_engine::SpaceLayout)> =
+        let mut modes: Vec<(SpaceId, crate::actor::input::GestureSpace)> =
             Vec::with_capacity(self.space_state.screens.len());
         let mut changed = false;
 
@@ -7008,16 +7008,30 @@ impl Reactor {
             }
 
             let engine = &self.stores.layout.layout_engine;
-            let mut mode = engine.active_layout_mode_at(self.stores.state.windows(), space);
-            // This cache routes gesture candidates, not public layout mode. An
-            // empty/fullscreen strip must still permit workspace navigation.
-            if mode == crate::layout_engine::SpaceLayout::Shows(crate::common::config::LayoutMode::Scrolling) &&
-                !engine.workspaces().reading(self.stores.state.windows()).active_layout_for_space(space).is_some_and(|(ws, layout)| {
-                    matches!(&engine.workspaces()[ws].layout_system,
-                        crate::layout_engine::LayoutSystemKind::Scrolling(system) if system.viewport_gesture_available(layout))
-                }) {
-                mode = crate::layout_engine::SpaceLayout::Shows(crate::common::config::LayoutMode::Traditional);
-            }
+            use crate::actor::input::{GestureSpace, Strip};
+            use crate::layout_engine::SpaceLayout;
+            // What the Space shows, as the gesture router reads it: a scrolling Space says
+            // whether its strip offers viewport gestures (an empty or fullscreen strip does not).
+            let mode = match engine.active_layout_mode_at(self.stores.state.windows(), space) {
+                SpaceLayout::NoWorkspace => GestureSpace::NoWorkspace,
+                SpaceLayout::Shows(crate::common::config::LayoutMode::Scrolling) => {
+                    let populated = engine
+                        .workspaces()
+                        .reading(self.stores.state.windows())
+                        .active_layout_for_space(space)
+                        .is_some_and(|(ws, layout)| {
+                            matches!(&engine.workspaces()[ws].layout_system,
+                                crate::layout_engine::LayoutSystemKind::Scrolling(system)
+                                    if system.viewport_gesture_available(layout))
+                        });
+                    GestureSpace::Scrolling(if populated {
+                        Strip::Populated
+                    } else {
+                        Strip::Empty
+                    })
+                }
+                SpaceLayout::Shows(mode) => GestureSpace::Other(mode),
+            };
             if last_modes.get(&space).copied() != Some(mode) {
                 changed = true;
             }

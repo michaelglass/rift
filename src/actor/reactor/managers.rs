@@ -94,7 +94,7 @@ impl DragManager {
 /// Manages window notifications
 pub struct NotificationManager {
     pub last_sls_notification_ids: Vec<u32>,
-    pub last_layout_modes_by_space: HashMap<SpaceId, crate::layout_engine::SpaceLayout>,
+    pub last_layout_modes_by_space: HashMap<SpaceId, crate::actor::input::GestureSpace>,
     pub _window_notify_tx: Option<window_notify::Sender>,
 }
 

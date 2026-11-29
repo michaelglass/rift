@@ -36,6 +36,36 @@ use crate::sys::{gesture, power, window_server};
 const MOUSE_MOVE_MIN_INTERVAL_NS_NORMAL: u64 = 16_000_000; // 16ms ~= 62 Hz
 const MOUSE_MOVE_MIN_INTERVAL_NS_LOW_POWER: u64 = 32_000_000; // 32ms ~= 31 Hz
 
+/// What a Space shows, as the gesture router reads it (never a mode the Space does not have).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GestureSpace {
+    Scrolling(Strip),
+    Other(crate::common::config::LayoutMode),
+    NoWorkspace,
+}
+
+/// The layout mode the gesture actor routes a Space's gestures by (it tells only a strip from
+/// anything else): an empty or fullscreen strip offers no viewport gestures, and a Space showing
+/// no workspace has no strip, so each routes as a non-strip Space's (workspace swipes only).
+fn gesture_mode(space: GestureSpace) -> crate::common::config::LayoutMode {
+    use crate::common::config::LayoutMode;
+    match space {
+        GestureSpace::Scrolling(Strip::Populated) => LayoutMode::Scrolling,
+        GestureSpace::Scrolling(Strip::Empty) | GestureSpace::NoWorkspace => {
+            LayoutMode::Traditional
+        }
+        GestureSpace::Other(mode) => mode,
+    }
+}
+
+/// Whether a scrolling Space's strip offers viewport gestures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Strip {
+    Populated,
+    /// Empty, or showing a fullscreen window.
+    Empty,
+}
+
 #[derive(Debug)]
 pub enum Request {
     Warp(CGPoint),
@@ -56,7 +86,7 @@ pub enum Request {
     KeyboardLayoutChanged(MissionControlSettings),
     ConfigUpdated(Config),
     /// Complete gesture routes for visible spaces with Rift management enabled.
-    LayoutModesChanged(Vec<(SpaceId, crate::layout_engine::SpaceLayout)>),
+    LayoutModesChanged(Vec<(SpaceId, GestureSpace)>),
     SetLowPowerMode(bool),
     SetMissionControlActive(bool, Vec<CGRect>),
     ReleaseMissionControl,
@@ -188,7 +218,7 @@ struct State {
     pressed_keys: HashSet<KeyCode>,
     current_flags: CGEventFlags,
     screen_spaces: Vec<(CGRect, SpaceId)>,
-    layout_mode_by_space: HashMap<SpaceId, crate::layout_engine::SpaceLayout>,
+    layout_mode_by_space: HashMap<SpaceId, GestureSpace>,
     mouse_features_enabled: bool,
     mouse_settings: DragDropSettings,
     captured_button: Option<crate::actor::drag::MouseButton>,
@@ -770,15 +800,7 @@ impl Input {
                     .filter_map(|&(frame, space)| {
                         // Missing routes are disabled or not ready, rather than
                         // candidates for the configured default layout.
-                        use crate::layout_engine::SpaceLayout;
-                        let mode = match state.layout_mode_by_space.get(&space).copied()? {
-                            SpaceLayout::Shows(mode) => mode,
-                            // A Space showing no workspace has no strip: its gestures route as
-                            // a non-strip Space's (workspace swipes only).
-                            SpaceLayout::NoWorkspace => {
-                                crate::common::config::LayoutMode::Traditional
-                            }
-                        };
+                        let mode = gesture_mode(state.layout_mode_by_space.get(&space).copied()?);
                         Some((frame, space, mode))
                     })
                     .collect(),
@@ -3077,5 +3099,28 @@ impl Input {
     fn reset_gestures(&self) {
         self.gesture_control.reset(&self.events_tx);
         self.gesture_filter.borrow_mut().reset();
+    }
+}
+
+#[cfg(test)]
+mod gesture_routes {
+    use super::*;
+    use crate::common::config::LayoutMode;
+
+    #[test]
+    fn gesture_mode_routes_only_a_populated_strip_as_a_strip() {
+        assert_eq!(
+            gesture_mode(GestureSpace::Scrolling(Strip::Populated)),
+            LayoutMode::Scrolling
+        );
+        assert_eq!(
+            gesture_mode(GestureSpace::Scrolling(Strip::Empty)),
+            LayoutMode::Traditional
+        );
+        assert_eq!(gesture_mode(GestureSpace::NoWorkspace), LayoutMode::Traditional);
+        assert_eq!(
+            gesture_mode(GestureSpace::Other(LayoutMode::Bsp)),
+            LayoutMode::Bsp
+        );
     }
 }

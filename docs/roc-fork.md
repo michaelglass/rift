@@ -2066,6 +2066,11 @@ the gesture routes name why no workspace routes as non-strip. Differential at 20
 answers); policy test `a_config_word_is_the_roc_cores`. Plants 8/8 (one rewritten). With C3-2,
 C3 is done.
 
+**The gesture cache holds facts (2026-11-29, before C4).** The input actor's per-Space cache
+holds `GestureSpace::{Scrolling(Strip::{Populated, Empty}), Other(mode), NoWorkspace}`; the
+reactor's empty-strip override no longer writes a stand-in mode. `gesture_mode` (the router)
+maps it to the gesture actor's mode, the reasons in place. Plants 2/2.
+
 ### Follow-ups (named, not scheduled)
 
 - **Checked 2026-11-29, not a bug: `is_window_in_active_workspace(space, wid)` is true for a

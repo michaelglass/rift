@@ -92,7 +92,6 @@
 1	clippy::io_other_error	src/sys/service.rs	fn service_restart
 2	clippy::io_other_error	src/sys/service.rs	fn service_stop
 1	clippy::io_other_error	src/sys/service.rs	fn service_uninstall
-1	clippy::items_after_test_module	src/actor/input.rs	mod tests
 1	clippy::items_after_test_module	src/common/config/parse.rs	mod tests
 1	clippy::items_after_test_module	src/model/reactor.rs	mod tests
 1	clippy::items_after_test_module	src/sys/app.rs	mod native_identity_tests

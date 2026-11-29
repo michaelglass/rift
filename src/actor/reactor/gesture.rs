@@ -1018,7 +1018,7 @@ mod tests {
             modes,
             vec![(
                 ctx.space,
-                crate::layout_engine::SpaceLayout::Shows(LayoutMode::Traditional)
+                crate::actor::input::GestureSpace::Scrolling(crate::actor::input::Strip::Empty)
             )],
             "empty strips must not acquire viewport strokes"
         );
