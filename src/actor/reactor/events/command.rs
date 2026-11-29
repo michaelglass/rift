@@ -588,7 +588,7 @@ pub fn handle_command_reactor_move_workspace_to_display(
             .layout_engine
             .workspaces()
             .reading(state.windows())
-            .workspace_for_window(target_space, window_move.window)
+            .assigned_on(target_space, window_move.window)
             .is_some()
         {
             outcome.absorb(request_window_transfer(

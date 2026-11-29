@@ -1385,7 +1385,12 @@ impl<'a> Workspaces<'a> {
             .filter(|_| self.core().is_on(workspace_id, space))
     }
 
-    pub(crate) fn workspace_for_window(
+    /// The window's workspace if that workspace is on `space`; none if the window is assigned
+    /// to a workspace on another Space, or to none. Never the Space's active workspace: a caller
+    /// that wants "its own workspace, wherever it is" asks the store
+    /// (`Windows::workspace_for_window`), and none falls back to another workspace (each such
+    /// fallback put a window's state under a workspace it is not assigned to).
+    pub(crate) fn assigned_on(
         &self,
         space: SpaceId,
         window: WindowId,
@@ -1923,7 +1928,7 @@ impl<'a> Workspaces<'a> {
         window_id: WindowId,
     ) -> bool {
         if let Some(active_workspace_id) = self.active_workspace(space) {
-            if let Some(window_workspace_id) = self.workspace_for_window(space, window_id) {
+            if let Some(window_workspace_id) = self.assigned_on(space, window_id) {
                 return window_workspace_id == active_workspace_id;
             }
         }
@@ -2816,7 +2821,7 @@ impl WorkspaceStore {
                 .workspace_for_window(window_id)
                 .filter(|id| self.workspaces.contains_key(*id))
         } else {
-            self.reading(window_store.read()).workspace_for_window(space, window_id)
+            self.reading(window_store.read()).assigned_on(space, window_id)
         };
 
         let rule_override = rule_decision.as_ref().and_then(AppRuleDecision::management_override);
@@ -3518,11 +3523,11 @@ mod tests {
         ));
 
         assert_eq!(
-            manager.reading(window_store.view()).workspace_for_window(space, window1),
+            manager.reading(window_store.view()).assigned_on(space, window1),
             Some(ws1_id)
         );
         assert_eq!(
-            manager.reading(window_store.view()).workspace_for_window(space, window2),
+            manager.reading(window_store.view()).assigned_on(space, window2),
             Some(ws2_id)
         );
 
@@ -3550,7 +3555,7 @@ mod tests {
             ws1_id
         ));
         assert_eq!(
-            manager.reading(window_store.view()).workspace_for_window(space, window),
+            manager.reading(window_store.view()).assigned_on(space, window),
             Some(ws1_id)
         );
         assert_eq!(window_store.view().workspace_windows(ws1_id), vec![window]);
@@ -3562,7 +3567,7 @@ mod tests {
             ws2_id
         ));
         assert_eq!(
-            manager.reading(window_store.view()).workspace_for_window(space, window),
+            manager.reading(window_store.view()).assigned_on(space, window),
             Some(ws2_id)
         );
         assert!(window_store.view().workspace_windows(ws1_id).is_empty());
@@ -3639,7 +3644,7 @@ mod tests {
             None
         );
         assert_eq!(
-            manager.reading(window_store.view()).workspace_for_window(space, window),
+            manager.reading(window_store.view()).assigned_on(space, window),
             Some(ws2_id)
         );
     }
@@ -3699,9 +3704,7 @@ mod tests {
         assert!(!manager.reading(window_store.view()).layout_spaces().contains(&old_space));
 
         assert_eq!(
-            manager
-                .reading(window_store.view())
-                .workspace_for_window(new_space, migrated_window),
+            manager.reading(window_store.view()).assigned_on(new_space, migrated_window),
             Some(migrated_ws)
         );
         let mut on_migrated = window_store.view().workspace_windows(migrated_ws);
@@ -3709,9 +3712,7 @@ mod tests {
         assert_eq!(on_migrated, vec![migrated_window, transient_window]);
         // The window the window server had already placed keeps a workspace.
         assert_eq!(
-            manager
-                .reading(window_store.view())
-                .workspace_for_window(new_space, transient_window),
+            manager.reading(window_store.view()).assigned_on(new_space, transient_window),
             Some(migrated_ws)
         );
         assert!(window_store.view().workspace_windows(transient_ws).is_empty());
@@ -3783,7 +3784,7 @@ mod tests {
         assert_eq!(deleted, transient, "callers are told every workspace that went");
         let landed: Vec<_> = windows
             .iter()
-            .map(|w| manager.reading(window_store.view()).workspace_for_window(new_space, *w))
+            .map(|w| manager.reading(window_store.view()).assigned_on(new_space, *w))
             .collect();
         assert_eq!(landed, vec![
             Some(migrated[0]),
@@ -3968,7 +3969,7 @@ mod tests {
             Ok(AppRuleResult::Rejected(AppRuleRejection::ExplicitRule))
         ));
         assert_eq!(
-            manager.reading(window_store.view()).workspace_for_window(new_space, window),
+            manager.reading(window_store.view()).assigned_on(new_space, window),
             None
         );
         assert_eq!(
@@ -4011,7 +4012,7 @@ mod tests {
             window_id: WindowId,
             space: SpaceId,
         ) -> bool {
-            let window_workspace = wm.reading(window_store).workspace_for_window(space, window_id);
+            let window_workspace = wm.reading(window_store).assigned_on(space, window_id);
             let active_workspace = wm.reading(window_store).active_workspace(space);
 
             match (window_workspace, active_workspace) {

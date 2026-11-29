@@ -72,7 +72,7 @@ impl Reactor {
             .layout_engine
             .workspaces()
             .reading(self.stores.state.windows())
-            .workspace_for_window(space, wid)
+            .assigned_on(space, wid)
     }
 
     /// Time passes: every unanswered write is past its deadline, and Rift stops waiting for it.

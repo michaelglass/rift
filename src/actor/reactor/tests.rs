@@ -9825,7 +9825,7 @@ fn overview_drop_rejects_missing_window_workspace_and_display_before_mutation() 
         .layout_engine
         .workspaces()
         .reading(reactor.stores.state.windows())
-        .workspace_for_window(space, window)
+        .assigned_on(space, window)
         .unwrap();
     let destination = workspaces.iter().find(|ws| ws.workspace_id != source).unwrap();
     let intent = OverviewDrop {
@@ -9861,7 +9861,7 @@ fn overview_drop_rejects_missing_window_workspace_and_display_before_mutation() 
                 .layout_engine
                 .workspaces()
                 .reading(reactor.stores.state.windows())
-                .workspace_for_window(space, window),
+                .assigned_on(space, window),
             Some(source)
         );
     }
@@ -9880,7 +9880,7 @@ fn overview_drop_rejects_missing_window_workspace_and_display_before_mutation() 
             .layout_engine
             .workspaces()
             .reading(reactor.stores.state.windows())
-            .workspace_for_window(space, window),
+            .assigned_on(space, window),
         Some(source)
     );
     let (reply, rx) = std::sync::mpsc::sync_channel(1);
@@ -9894,7 +9894,7 @@ fn overview_drop_rejects_missing_window_workspace_and_display_before_mutation() 
             .layout_engine
             .workspaces()
             .reading(reactor.stores.state.windows())
-            .workspace_for_window(space, window),
+            .assigned_on(space, window),
         Some(source)
     );
 }
@@ -9936,7 +9936,7 @@ fn overview_cross_display_drop_arranges_only_source_and_destination_spaces() {
             .layout_engine
             .workspaces()
             .reading(reactor.stores.state.windows())
-            .workspace_for_window(destination, window)
+            .assigned_on(destination, window)
             .unwrap(),
         target
     );
@@ -9947,7 +9947,7 @@ fn overview_cross_display_drop_arranges_only_source_and_destination_spaces() {
             .layout_engine
             .workspaces()
             .reading(reactor.stores.state.windows())
-            .workspace_for_window(source, window),
+            .assigned_on(source, window),
         None
     );
     apps.requests();
@@ -16620,4 +16620,72 @@ fn a_destroyed_main_window_is_no_longer_the_main_window() {
     apps.simulate_until_quiet(&mut reactor);
     assert_eq!(reactor.main_window(), None);
     assert_eq!(reactor.main_window_tracker.app_main_window(1), None);
+}
+
+/// A floating window whose drag only leaves (unadmitted at the release) keeps no floating
+/// position under the destination display's workspace: it is not assigned there. (Upstream fell
+/// back to that display's active workspace.)
+#[test]
+fn a_leaving_floating_drag_stores_no_position_under_the_destinations_workspace() {
+    let (mut reactor, wid, _wsid, space1, space2, initial_frame, screen2) =
+        reactor_with_window_on_space1_two_displays();
+    let target_workspace = reactor
+        .stores
+        .layout
+        .layout_engine
+        .workspaces()
+        .reading(reactor.stores.state.windows())
+        .active_workspace(space2)
+        .expect("target workspace");
+    reactor.send_layout_event(LayoutEvent::WindowAdded(space1, wid));
+    reactor.send_layout_event(LayoutEvent::WindowFocused(space1, wid));
+    reactor.handle_test_layout_command(LayoutCommand::ToggleWindowFloating);
+    assert!(reactor.stores.layout.layout_engine.is_window_floating(wid));
+    let moved_frame = CGRect::new(
+        CGPoint::new(screen2.origin.x + 120.0, initial_frame.origin.y),
+        initial_frame.size,
+    );
+    reactor.stores.state.press_and_drag(
+        wid,
+        crate::actor::drag::MouseButton::Left,
+        crate::actor::drag::Session::native(
+            crate::actor::drag::DragSource {
+                origin_frame: initial_frame,
+                last_frame: moved_frame,
+                origin_space: None,
+                current_space: Some(space2),
+                tiled: false,
+            },
+            crate::actor::drag::DragScene::default(),
+        ),
+    );
+    reactor.stores.state.windows.set_manage_override(wid, Some(false));
+    assert!(
+        !reactor.stores.state.windows().is_admitted(wid),
+        "unadmitted at the release"
+    );
+    let ungripped = reactor
+        .stores
+        .state
+        .release(rift_core::Release::Button(rift_core::Button::Left))
+        .unwrap();
+    let _ = crate::actor::reactor::events::drag::handle_mouse_up(
+        &mut reactor.stores.state,
+        &mut reactor.stores.layout,
+        &mut reactor.drag_manager,
+        ungripped.window,
+        ungripped.session.unwrap(),
+        ungripped.placed,
+        Some(space2),
+    )
+    .unwrap();
+    assert_ne!(
+        reactor.assigned_space_for_window_id(wid),
+        Some(space2),
+        "not moved there"
+    );
+    assert_eq!(
+        reactor.stores.layout.layout_engine.get_floating_position(target_workspace, wid),
+        None
+    );
 }

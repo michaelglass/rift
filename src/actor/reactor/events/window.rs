@@ -226,7 +226,7 @@ pub fn handle_window_frame_changed(
             .layout_engine
             .workspaces()
             .reading(state.windows())
-            .workspace_for_window(space, wid)
+            .assigned_on(space, wid)
         && layout.layout_engine.is_window_floating(wid)
     {
         layout.layout_engine.store_floating_position(workspace, wid, new_frame);

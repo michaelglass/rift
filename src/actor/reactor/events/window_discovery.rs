@@ -119,7 +119,7 @@ fn should_emit_window_for_space(
     wid: WindowId,
 ) -> bool {
     let workspaces = layout.layout_engine.workspaces();
-    let assigned = workspaces.reading(state.windows()).workspace_for_window(space, wid);
+    let assigned = workspaces.reading(state.windows()).assigned_on(space, wid);
     let active = crate::roc_path::Asked::new();
     let emits = rift_core::workspaces::emits_window(assigned, || {
         active.ask(|| workspaces.reading(state.windows()).active_workspace(space))

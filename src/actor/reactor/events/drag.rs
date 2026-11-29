@@ -270,14 +270,7 @@ pub fn handle_mouse_up(
             .layout_engine
             .workspaces()
             .reading(state.windows())
-            .workspace_for_window(space, window)
-            .or_else(|| {
-                layout
-                    .layout_engine
-                    .workspaces()
-                    .reading(state.windows())
-                    .active_workspace(space)
-            })
+            .assigned_on(space, window)
         {
             layout.layout_engine.store_floating_position(
                 workspace,

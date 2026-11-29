@@ -2046,7 +2046,7 @@ impl LayoutEngine {
         wid: WindowId,
     ) -> AdditionFacts<VirtualWorkspaceId, LayoutId> {
         let reading = self.workspaces.reading(window_store);
-        let workspace = reading.workspace_for_window(space, wid);
+        let workspace = reading.assigned_on(space, wid);
         AdditionFacts {
             admitted: window_store.is_admitted(wid),
             fullscreen_suspended: window_store.is_window_native_fullscreen_suspended(wid),
@@ -3912,7 +3912,7 @@ impl LayoutEngine {
 
             if self.floats.is_floating(wid)
                 && let Some(workspace_id) =
-                    self.workspaces().reading(window_store).workspace_for_window(space, wid)
+                    self.workspaces().reading(window_store).assigned_on(space, wid)
                 && self.floats.get(workspace_id, wid).is_none()
             {
                 let candidate = original_frame.or_else(|| positions.get(&wid).copied());
@@ -4472,7 +4472,7 @@ impl LayoutEngine {
     ) -> EventResponse {
         let reading = self.workspaces.reading(window_store.read());
         let ask = rift_core::placement::WindowMoveAsk {
-            from: reading.workspace_for_window(source_space, window_id),
+            from: reading.assigned_on(source_space, window_id),
             to: reading.active_workspace(target_space),
         };
         let (source_workspace_id, target_workspace_id) = match Self::placing(&ask) {
@@ -6902,7 +6902,7 @@ mod tests {
         let destination = engine
             .workspaces()
             .reading(store.view())
-            .workspace_for_window(SpaceId::new(95), drop.window)
+            .assigned_on(SpaceId::new(95), drop.window)
             .unwrap();
         assert_eq!(destination, drop.workspace);
         let layout = engine
@@ -7038,10 +7038,7 @@ mod tests {
             "source workspace must be empty after a same-space workspace move"
         );
         assert_eq!(
-            engine
-                .workspaces()
-                .reading(window_store.view())
-                .workspace_for_window(space, wid),
+            engine.workspaces().reading(window_store.view()).assigned_on(space, wid),
             Some(ws2)
         );
         assert_eq!(window_store.view().workspace_windows(ws2), vec![wid]);
@@ -7057,10 +7054,7 @@ mod tests {
                 },
             );
             assert_eq!(
-                engine
-                    .workspaces()
-                    .reading(window_store.view())
-                    .workspace_for_window(space, wid),
+                engine.workspaces().reading(window_store.view()).assigned_on(space, wid),
                 Some(expected)
             );
         }

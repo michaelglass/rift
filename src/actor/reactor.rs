@@ -4670,7 +4670,7 @@ impl Reactor {
                     .layout_engine
                     .workspaces()
                     .reading(self.stores.state.windows())
-                    .workspace_for_window(space, wid)
+                    .assigned_on(space, wid)
                     .is_some()
         });
         let screens = if resized {
@@ -5799,7 +5799,7 @@ impl Reactor {
                 .layout_engine
                 .workspaces()
                 .reading(self.stores.state.windows())
-                .workspace_for_window(placement.space, placement.window)
+                .assigned_on(placement.space, placement.window)
                 && self.stores.layout.layout_engine.workspaces().workspaces[workspace].layout_mode()
                     == crate::common::config::LayoutMode::Floating
             {
@@ -6081,7 +6081,7 @@ impl Reactor {
                             .layout_engine
                             .workspaces()
                             .reading(self.stores.state.windows())
-                            .workspace_for_window(space, *wid),
+                            .assigned_on(space, *wid),
                         engine.is_window_floating(*wid),
                         self.stores.state.windows.manage_override(*wid) == Some(false),
                     )
@@ -6826,7 +6826,7 @@ impl Reactor {
             .layout_engine
             .workspaces()
             .reading(self.stores.state.windows())
-            .workspace_for_window(space, window_id)
+            .assigned_on(space, window_id)
             .is_some_and(|window_workspace| window_workspace != active_workspace)
     }
 
@@ -7952,7 +7952,7 @@ impl ActivationFacts for ActivationQuery<'_> {
             .layout_engine
             .workspaces()
             .reading(reactor.stores.state.windows())
-            .workspace_for_window(space, self.window)
+            .assigned_on(space, self.window)
     }
 
     fn active_workspace(&self, space: SpaceId) -> Option<Self::Workspace> {

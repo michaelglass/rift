@@ -1577,6 +1577,9 @@ a requested frame is stored there, centred on that workspace's display.
 - Fix: this commit on `rearch/roc-next` ("engine: a window floated from another display's command
   leaves its own tree"); upstream's version removes from `workspace_for_window(wid)`'s layout.
 
+(Grouped on 2026-11-29 with four siblings under one root cause; see "one root cause" in the
+upstream candidates.)
+
 **A layout holds no floating window, so the switch's facts cannot say one does.** With the toggle
 fixed, no path marks a window floating and leaves it in a tree (a probe asserting so held across
 lib, roc-lib and the fuzzer). So the tiling-to-tiling switch's check of the selection against the
@@ -2816,27 +2819,36 @@ empties the master area. The fork matches upstream main and keeps the behaviour 
 tests: rift's one caller passes no group output, and the bar comes through
 `collect_group_containers`. The fork keeps it as upstream has it (the lead's ruling).
 
-**Upstream candidate (fixed in the fork 2026-11-29):** unfloating a window keys on the command
-Space, not the window's own workspace. macOS's active display can move while the window keeps
-rift's focus (a click on another display's desktop sends no `WindowFocused`), so an unfloat from
-there adds the window to that display's active workspace's tree, a workspace it is not assigned
-to. With no command Space, or no layout, it is unmarked into neither the floating set nor any
-tree. Shown by `unfloating_rejoins_the_windows_own_tree_from_another_displays_command`, which
-failed first. The fork rejoins the window's own workspace's tree, or refuses by name
-(`RejoinRefusal::{Unassigned, WorkspaceHasNoLayout}`) and leaves it floating.
+**Upstream PR candidate, one root cause (fixed in the fork 2026-11-29; the owner decides,
+nothing opened):** a window's state written under a workspace it is not assigned to. Upstream's
+`workspace_for_window(space, wid)` answers "the window's workspace, if that workspace is on
+`space`"; five call sites read it where they meant the window's own workspace, four of them adding
+`.or_else(active_workspace(space))`, so a window whose workspace is on another Space got the other
+Space's active workspace. The proposed change, as the fork has it: the Space-scoped lookup is
+renamed `assigned_on(space, wid)` and documented as never falling back, "its own workspace" is the
+store's `workspace_for_window(wid)`, and no call site falls back to the active workspace. One PR in
+the spirit of #697, each bug a test case (each failed first in the fork):
+1. The floating toggle (Float) left the window in its own tree while it floated, when the command
+   came from another display (the 2026-11-28 fix above):
+   `a_window_floated_from_another_displays_command_leaves_its_own_tree`.
+2. Unfloat rejoined the command display's active workspace's tree; with no command Space or no
+   layout it unmarked the window into neither the floating set nor any tree:
+   `unfloating_rejoins_the_windows_own_tree_from_another_displays_command`,
+   `an_unfloat_with_no_tree_to_rejoin_leaves_the_window_floating`. The fork refuses by name
+   (`RejoinRefusal::{Unassigned, WorkspaceHasNoLayout}`) and leaves it floating.
+3. Entering floating fullscreen saved the frame under the command display's workspace:
+   `entering_fullscreen_from_another_displays_command_saves_the_frame_at_home`.
+4. The floating toggle's floating-mode refusal read the command display's workspace, so a window
+   on a tiling workspace could not be floated while that display floated:
+   `the_floating_toggle_reads_the_windows_own_workspace_mode`.
+5. A floating window's drag that only leaves (unadmitted at the release) stored its release frame
+   under the destination display's active workspace:
+   `a_leaving_floating_drag_stores_no_position_under_the_destinations_workspace` (reactor tests).
 
-**Upstream candidate (fixed in the fork 2026-11-29):** entering floating fullscreen saves the
-frame before it under the command Space's workspace, so entered from another display (the same
-path as the unfloat above) it goes under that display's workspace, where nothing looks for it.
-Shown by `entering_fullscreen_from_another_displays_command_saves_the_frame_at_home`, which failed
-first. The fork saves it under the window's own workspace.
-
-**Upstream candidate (fixed in the fork 2026-11-29):** the floating toggle's floating-mode
-refusal reads the command Space's workspace, so from another display (the same path as the two
-above) a window on a tiling workspace cannot be floated while that display floats, and a window on
-a floating-mode workspace is floated out of a tree it is not in when the command comes from a
-tiling display. Shown by `the_floating_toggle_reads_the_windows_own_workspace_mode`, which failed
-first. The fork reads the window's own workspace's mode, carried inside the focus.
+Cases 1 to 4 need the command's Space and rift's focused window apart: macOS's active display
+moving without a `WindowFocused` (a click on another display's desktop, or an unmanaged app). The
+tests drive the engine with the two apart; that the reactor parts them is read from the code, not
+run. Case 5 drives the reactor's drop handler with the window unadmitted at the release.
 
 **Upstream candidate:** `rift-cli`'s help example `rift-cli execute window resize-by --amount
 -0.10` fails: clap reads `-0.10` as a flag; `--amount=-0.10` works. Not fixed in the fork.
