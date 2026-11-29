@@ -42,6 +42,7 @@ use crate::sys::screen::SpaceId;
 
 mod persistence;
 
+pub(crate) use persistence::AwaitedDiscovery;
 use persistence::PersistenceState;
 pub use persistence::{RestoreReport, RestoreRequest, RestoreScope, RestoreSource};
 pub use rift_protocol::LayoutCommand;

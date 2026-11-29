@@ -104,9 +104,9 @@ impl LayoutEngine {
         tracing::info!(
             path = %path.display(),
             schema_version,
-            native_spaces = engine.persistence.unresolved_spaces.len(),
+            native_spaces = engine.persistence.machine().unresolved_count(),
             virtual_workspaces = engine.workspaces.workspaces.len(),
-            restore_candidates = engine.persistence.pending.len(),
+            restore_candidates = engine.persistence.len(),
             unavailable_windows_ignored = unavailable_windows,
             "Loaded persisted layout for startup restore"
         );
@@ -115,8 +115,10 @@ impl LayoutEngine {
 
     /// Hold every saved destination until `resolve_saved_spaces` has proven it.
     pub(super) fn await_topology(&mut self, catalog: &[(VirtualWorkspaceId, SpaceId)]) {
-        self.persistence.awaiting_topology = true;
-        self.persistence.unresolved_spaces = catalog.iter().map(|&(_, space)| space).collect();
+        self.persistence
+            .step(rift_core::persistence::PersistenceEvent::TopologyAwaited {
+                unresolved: catalog.iter().map(|&(_, space)| space).collect(),
+            });
     }
 
     pub(crate) fn deserialize_from_str(buf: &str) -> anyhow::Result<StartingLayout> {
@@ -133,7 +135,7 @@ impl LayoutEngine {
     ) -> std::io::Result<()> {
         // Until the topology is known, a live window can sit in a different workspace from its own
         // pending slot, so this state has no one coherent snapshot.
-        if self.persistence.awaiting_topology && !self.persistence.pending.is_empty() {
+        if self.persistence.machine().waits_for_topology() {
             return Err(std::io::Error::other(
                 "saved layout is still waiting for displays",
             ));

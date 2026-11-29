@@ -479,6 +479,43 @@ impl RocNative {
     }
 }
 
+/// A startup restore's matching state (`rift_core::persistence::Persistence`) as the Roc core
+/// owns it: which saved windows await a match, the wait for the topology and the discoveries it
+/// keeps, and the saved Spaces not proven. Saved windows, Spaces and discoveries are words.
+pub struct RocPersistence {
+    persist: boundary::PersistBox,
+    host: abi::RocHost,
+}
+
+// SAFETY: as for `RocCore`.
+unsafe impl Send for RocPersistence {}
+
+impl RocPersistence {
+    /// The machine with exactly `view`'s state.
+    pub fn seeded(view: rift_core::persistence::View<u64, u64, u64>) -> Self {
+        let host = host();
+        RocPersistence {
+            persist: boundary::PersistBox::seeded(view, &host),
+            host,
+        }
+    }
+
+    /// As `Persistence::cross`.
+    pub fn cross(
+        &mut self,
+        crossing: rift_core::persistence::Crossing<u64, u64, u64>,
+    ) -> rift_core::persistence::Answered<u64, u64> {
+        let host = &self.host;
+        boundary::in_place(&mut self.persist, |persist| persist.step(crossing, host))
+    }
+
+    /// Its whole state.
+    pub fn view(&mut self) -> rift_core::persistence::View<u64, u64, u64> {
+        let host = &self.host;
+        boundary::in_place(&mut self.persist, |persist| persist.view(host))
+    }
+}
+
 /// Where a display's departure moved windows from (`rift_core::evictions::Evictions`), kept in
 /// Roc between events. Stepped beside the Rust machine, it must hold the same records. Windows,
 /// displays and workspaces are words, pids i32.

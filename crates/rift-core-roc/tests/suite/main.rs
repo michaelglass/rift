@@ -24,6 +24,7 @@ mod measure;
 mod mode_switch;
 mod modes;
 mod native_memory;
+mod persistence;
 mod placement;
 mod routing;
 mod rules;

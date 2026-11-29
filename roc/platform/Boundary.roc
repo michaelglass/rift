@@ -1021,6 +1021,29 @@ Boundary := [].{
 
 	NativeBatchView := [Idle, Collecting(List(U64))]
 
+	# A startup restore's matching state (`rift_core::persistence`): saved windows, Spaces and
+	# kept discoveries are one word each.
+
+	PersistWait := { awaiting : List(U64), discoveries : List(U64) }
+
+	## Idle, waiting for the topology (its windows and the discoveries kept meanwhile), or matching.
+	PersistRestore := [Idle, AwaitingTopology(PersistWait), Restoring(List(U64))]
+
+	## The machine's whole state, as the host seeds and views it.
+	PersistView := { restore : PersistRestore, unresolved : List(U64) }
+
+	## Every change the layout engine makes to it.
+	PersistEvent := [TopologyAwaited(List(U64)), Gone(List(U64)), StillUnresolved(U64), DiscoveryFinished(U64), TopologyProven]
+
+	PersistDiscovery := [Queued, Settle, Nothing]
+
+	PersistOpened := [Wait(List(U64)), NoWait]
+
+	PersistProven := { saved : List(U64), opened : PersistOpened }
+
+	## What a change answered.
+	PersistAnswer := [Nothing, Discovery(PersistDiscovery), Proven(PersistProven)]
+
 	# The layout engine's display and departure choices
 	# (`rift_core::display_memory::choose_display`): workspaces and Spaces are one word each.
 

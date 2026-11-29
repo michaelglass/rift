@@ -2090,6 +2090,47 @@ effects, decided in Roc). Left for the persistence slice: LastSpace::Hold's unre
 input, `restore_native_layout`'s participation and re-selection,
 `transfer_persistent_window_identity`.
 
+### The persistence slice (P1–P4, each core then Roc)
+
+The lead's rulings (2026-11-29): the saved entries stay engine-held, and the matching state
+refers to them by key, so there is one source; the saved file format does not change, pinned by
+a file the pre-slice engine wrote; the fuzzy size tolerance becomes a named core constant, with
+the boundary computing Within/Beyond (P2); a candidate's evidence is one sum in strength order,
+never independent booleans (P2); a Transfer is only between distinct windows (P4).
+
+- **P1, the startup restore's matching state as a core machine with a Roc twin.**
+  `rift_core::persistence::Persistence` holds `Restore::{Idle, AwaitingTopology { awaiting,
+  discoveries }, Restoring { awaiting }}`, plus the unresolved saved Spaces as a sibling field.
+  They have their own lifetime: a saved Space on a display that isn't connected stays unresolved
+  after matching ends, and LastSpace::Hold reads it then. The awaiting set is never empty (the
+  last window gone, the machine is idle). Kept discoveries exist only while waiting.
+  `PersistenceState` pairs the machine with the engine-held entries, and every change goes
+  through it, so the machine's keys are the entries' keys.
+  - An explicit restore is synchronous: it matches within the call and discards what is still
+    unmatched in its targets, so it never leaves anything awaiting. Its windows never enter the
+    machine. The matcher takes `Pool::{Startup, Restore(&mut call-local entries)}`: a restore's
+    live window is matched against both pools, because exact server-id evidence proves a startup
+    candidate elsewhere stale, and a restore entry first forgets a startup candidate under the
+    same key. The machine sees only `Gone` for the startup candidates the restore removes. With
+    that, adding windows happens only at load: `Persistence::loaded(keys)`.
+  - I first told the lead that a manual restore during the startup's wait joins the wait. It
+    doesn't: it matches at once (`MatchScope::Workspaces` checks neither the topology nor
+    `is_restoring`). The test pins that behaviour.
+  - The twin: `RocPersistence` (Persistence.roc, seed/step/view) and `TwinnedPersistence` under
+    policy (a). Kept discoveries cross by sequence (`AwaitedDiscovery::sequence`); a Roc replay
+    gets the Rust machine's values of the discoveries it names. A difference re-seeds both to what
+    they share, counted (`roc-core: restore matching re-seeds`).
+  - Tests:
+    - the core machine (3);
+    - a differential (`RIFT_PERSISTENCE_RUNS`, 2000 runs from drawn whole states);
+    - a twin replay test;
+    - engine tests: the saved-file pin (`fixtures/before_matching_machine.ron`, written by the
+      pre-slice tip, loads to the same entries and re-saves byte-identically), the explicit
+      restore during the wait, the stale startup candidate, the same-key replacement, and a
+      discovery kept during the wait then replayed.
+  - Plants: 14 of 14 caught (a first Roc plant didn't compile and was re-planted; two engine plants
+    and the twin plant survived until the tests above were added).
+
 ### Follow-ups (named, not scheduled)
 
 - **Checked 2026-11-29, not a bug: `is_window_in_active_workspace(space, wid)` is true for a
@@ -2127,7 +2168,7 @@ input, `restore_native_layout`'s participation and re-selection,
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: the persistence slice's shape, for the lead before any code.
+- Next: P2, the matcher as a core decision over one evidence sum per candidate.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

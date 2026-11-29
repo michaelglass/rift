@@ -88,6 +88,17 @@ static NATIVE_RESEEDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 #[cfg(feature = "roc-core")]
 pub(crate) fn native_reseeds() -> u64 { NATIVE_RESEEDS.load(std::sync::atomic::Ordering::Relaxed) }
 
+/// How many times the restore matching state's Rust shadow was re-seeded from the Roc core.
+#[cfg(feature = "roc-core")]
+static PERSISTENCE_RESEEDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many times the restore matching state's Rust shadow has been re-seeded from the Roc core
+/// (each one a `roc-divergence:` warned).
+#[cfg(feature = "roc-core")]
+pub(crate) fn persistence_reseeds() -> u64 {
+    PERSISTENCE_RESEEDS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// How many times the evictions' Rust shadow was re-seeded from the Roc core.
 #[cfg(feature = "roc-core")]
 static EVICTIONS_RESEEDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1626,6 +1637,237 @@ fn words(
     }
 }
 
+/// The startup restore's matching state, as the engine keys it.
+pub(crate) type RiftPersistence =
+    rift_core::persistence::Persistence<WindowId, SpaceId, crate::layout_engine::AwaitedDiscovery>;
+
+/// The startup restore's matching state (persistence slice P1), with its Roc twin under
+/// `roc-core`. Flipped (policy (a)): the Roc core decides and owns which saved windows await, the
+/// wait and the discoveries it keeps (by sequence), and the unresolved Spaces; the Rust machine
+/// holds the kept discoveries' values, its decisions the Roc core's shadow. A Roc answer that
+/// replays discoveries is applied to the Rust machine's values of them. On a disagreement both are
+/// re-seeded to what they can share (the Roc core's state, less discoveries the Rust machine has
+/// no value for), counted.
+pub(crate) struct TwinnedPersistence {
+    rust: RiftPersistence,
+    #[cfg(feature = "roc-core")]
+    twin: Box<PersistenceTwin>,
+}
+
+#[cfg(feature = "roc-core")]
+struct PersistenceTwin {
+    roc: rift_core_roc::RocPersistence,
+    steps: u64,
+}
+
+impl Default for TwinnedPersistence {
+    fn default() -> Self { TwinnedPersistence::loaded([]) }
+}
+
+impl Deref for TwinnedPersistence {
+    type Target = RiftPersistence;
+
+    fn deref(&self) -> &Self::Target { &self.rust }
+}
+
+impl std::fmt::Debug for TwinnedPersistence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { self.rust.fmt(f) }
+}
+
+/// A crossing as the engine keys it.
+pub(crate) type PersistenceCrossing =
+    rift_core::persistence::Crossing<WindowId, SpaceId, crate::layout_engine::AwaitedDiscovery>;
+
+/// An answer as the engine keys it.
+pub(crate) type PersistenceAnswered =
+    rift_core::persistence::Answered<SpaceId, crate::layout_engine::AwaitedDiscovery>;
+
+impl TwinnedPersistence {
+    /// As [`rift_core::persistence::Persistence::loaded`].
+    pub(crate) fn loaded(windows: impl IntoIterator<Item = WindowId>) -> Self {
+        let rust = RiftPersistence::loaded(windows);
+        TwinnedPersistence {
+            #[cfg(feature = "roc-core")]
+            twin: Box::new(PersistenceTwin {
+                roc: rift_core_roc::RocPersistence::seeded(persistence_view_words(&rust)),
+                steps: 0,
+            }),
+            rust,
+        }
+    }
+
+    /// As [`rift_core::persistence::Persistence::cross`]: under `roc-core`, the Roc core's answer,
+    /// with the Rust machine's values of the discoveries it replays.
+    pub(crate) fn cross(&mut self, crossing: PersistenceCrossing) -> PersistenceAnswered {
+        #[cfg(feature = "roc-core")]
+        let plain = persistence_crossing_words(&crossing);
+        let answer = self.rust.cross(crossing);
+        #[cfg(feature = "roc-core")]
+        let answer = {
+            let roc = self.twin.roc.cross(plain.clone());
+            self.decide(&plain, roc, answer)
+        };
+        answer
+    }
+
+    #[cfg(feature = "roc-core")]
+    fn decide(
+        &mut self,
+        plain: &rift_core::persistence::Crossing<u64, u64, u64>,
+        roc: rift_core::persistence::Answered<u64, u64>,
+        answer: PersistenceAnswered,
+    ) -> PersistenceAnswered {
+        use rift_core::persistence::{Answered, Opened};
+
+        use crate::roc_path::diverged;
+        let rust_answer = persistence_answer_words(&answer);
+        let answer_differs = roc != rust_answer;
+        if answer_differs {
+            diverged("restore matching step", plain, &rust_answer, &roc);
+        }
+        self.twin.steps += 1;
+        if answer_differs || cfg!(test) || self.twin.steps.is_multiple_of(VIEW_EVERY) {
+            let rust_view = persistence_view_words(&self.rust);
+            let view = self.twin.roc.view();
+            if rust_view != view {
+                diverged("restore matching state", plain, &rust_view, &view);
+            }
+            if answer_differs || rust_view != view {
+                self.reseed(view);
+            }
+        }
+        if !answer_differs {
+            return answer;
+        }
+        // The Roc core decides; the discoveries it replays are the Rust machine's values.
+        let replayable = match answer {
+            Answered::Proven {
+                opened: Opened::Wait(discoveries),
+                ..
+            } => discoveries,
+            Answered::Proven { opened: Opened::NoWait, .. }
+            | Answered::Nothing
+            | Answered::Discovery(_) => Vec::new(),
+        };
+        match roc {
+            Answered::Nothing => Answered::Nothing,
+            Answered::Discovery(discovery) => Answered::Discovery(discovery),
+            Answered::Proven { saved, opened } => Answered::Proven {
+                saved: saved.into_iter().map(SpaceId::new).collect(),
+                opened: match opened {
+                    Opened::NoWait => Opened::NoWait,
+                    Opened::Wait(sequences) => Opened::Wait(
+                        (replayable.into_iter())
+                            .filter(|discovery| sequences.contains(&discovery.sequence))
+                            .collect(),
+                    ),
+                },
+            },
+        }
+    }
+
+    /// Both re-seeded to the Roc core's state, less the discoveries the Rust machine has no value
+    /// for, and counted.
+    #[cfg(feature = "roc-core")]
+    fn reseed(&mut self, view: rift_core::persistence::View<u64, u64, u64>) {
+        use rift_core::persistence::{Restore, View};
+        let known = match self.rust.restore() {
+            Restore::AwaitingTopology { discoveries, .. } => discoveries.clone(),
+            Restore::Restoring { .. } | Restore::Idle => Vec::new(),
+        };
+        let windows = |words: std::collections::BTreeSet<u64>| {
+            words.into_iter().filter_map(crate::roc_path::window_of_word).collect()
+        };
+        let restore = match view.restore {
+            Restore::Idle => Restore::Idle,
+            Restore::Restoring { awaiting } => Restore::Restoring { awaiting: windows(awaiting) },
+            Restore::AwaitingTopology { awaiting, discoveries } => Restore::AwaitingTopology {
+                awaiting: windows(awaiting),
+                discoveries: (discoveries.into_iter())
+                    .filter_map(|sequence| {
+                        known.iter().find(|discovery| discovery.sequence == sequence).cloned()
+                    })
+                    .collect(),
+            },
+        };
+        let unresolved = view.unresolved.into_iter().map(SpaceId::new).collect();
+        self.rust = RiftPersistence::from_view(View { restore, unresolved });
+        self.twin.roc = rift_core_roc::RocPersistence::seeded(persistence_view_words(&self.rust));
+        let reseeds = PERSISTENCE_RESEEDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        tracing::warn!(
+            reseeds,
+            "roc-divergence: the restore matching state's Rust shadow was re-seeded from the Roc core"
+        );
+    }
+}
+
+#[cfg(feature = "roc-core")]
+fn persistence_view_words(
+    machine: &RiftPersistence,
+) -> rift_core::persistence::View<u64, u64, u64> {
+    use rift_core::persistence::{Restore, View};
+
+    use crate::roc_path::Word;
+    let windows = |awaiting: &std::collections::BTreeSet<WindowId>| {
+        awaiting.iter().map(|window| window.word()).collect()
+    };
+    let restore = match machine.restore() {
+        Restore::Idle => Restore::Idle,
+        Restore::Restoring { awaiting } => Restore::Restoring { awaiting: windows(awaiting) },
+        Restore::AwaitingTopology { awaiting, discoveries } => Restore::AwaitingTopology {
+            awaiting: windows(awaiting),
+            discoveries: discoveries.iter().map(|discovery| discovery.sequence).collect(),
+        },
+    };
+    let unresolved = machine.unresolved_spaces().iter().map(|space| space.word()).collect();
+    View { restore, unresolved }
+}
+
+#[cfg(feature = "roc-core")]
+fn persistence_crossing_words(
+    crossing: &PersistenceCrossing,
+) -> rift_core::persistence::Crossing<u64, u64, u64> {
+    use rift_core::persistence::{Crossing, PersistenceEvent as E};
+
+    use crate::roc_path::Word;
+    let spaces = |spaces: &[SpaceId]| spaces.iter().map(|space| space.word()).collect();
+    match crossing {
+        Crossing::Event(E::TopologyAwaited { unresolved }) => {
+            Crossing::Event(E::TopologyAwaited { unresolved: spaces(unresolved) })
+        }
+        Crossing::Event(E::Gone(windows)) => {
+            Crossing::Event(E::Gone(windows.iter().map(|window| window.word()).collect()))
+        }
+        Crossing::Event(E::StillUnresolved(space)) => {
+            Crossing::Event(E::StillUnresolved(space.word()))
+        }
+        Crossing::DiscoveryFinished(discovery) => Crossing::DiscoveryFinished(discovery.sequence),
+        Crossing::TopologyProven => Crossing::TopologyProven,
+    }
+}
+
+#[cfg(feature = "roc-core")]
+fn persistence_answer_words(
+    answer: &PersistenceAnswered,
+) -> rift_core::persistence::Answered<u64, u64> {
+    use rift_core::persistence::{Answered, Opened};
+
+    use crate::roc_path::Word;
+    match answer {
+        Answered::Nothing => Answered::Nothing,
+        Answered::Discovery(discovery) => Answered::Discovery(*discovery),
+        Answered::Proven { saved, opened } => Answered::Proven {
+            saved: saved.iter().map(|space| space.word()).collect(),
+            opened: match opened {
+                Opened::NoWait => Opened::NoWait,
+                Opened::Wait(discoveries) => {
+                    Opened::Wait(discoveries.iter().map(|discovery| discovery.sequence).collect())
+                }
+            },
+        },
+    }
+}
+
 #[cfg(all(test, feature = "roc-core"))]
 mod tests {
     use rift_core::lifecycle::{
@@ -1655,6 +1897,39 @@ mod tests {
     }
 
     /// Re-seeding gives the Rust shadow exactly the Roc core's windows, and is counted.
+    /// The Roc core decides the replay, and the engine gets the Rust machine's values of the
+    /// discoveries it names.
+    #[test]
+    fn persistence_replays_the_kept_discoveries_values_by_the_roc_answer() {
+        use rift_core::persistence::{Answered, Crossing, Discovery, Opened, PersistenceEvent};
+
+        use super::TwinnedPersistence;
+        use crate::layout_engine::AwaitedDiscovery;
+        let window = WindowId::new(9, 1);
+        let space = SpaceId::new(901);
+        let mut machine = TwinnedPersistence::loaded([window]);
+        machine.cross(Crossing::Event(PersistenceEvent::TopologyAwaited {
+            unresolved: vec![space],
+        }));
+        let discovery = AwaitedDiscovery {
+            sequence: 1,
+            pid: 9,
+            app_id: Some("com.example".into()),
+            spaces: vec![space],
+        };
+        assert_eq!(
+            machine.cross(Crossing::DiscoveryFinished(discovery.clone())),
+            Answered::Discovery(Discovery::Queued)
+        );
+        assert_eq!(machine.cross(Crossing::TopologyProven), Answered::Proven {
+            saved: [space].into(),
+            opened: Opened::Wait(vec![discovery]),
+        });
+        assert!(machine.restoring());
+        machine.cross(Crossing::Event(PersistenceEvent::Gone(vec![window])));
+        assert!(!machine.restoring());
+    }
+
     #[test]
     fn a_reseed_makes_the_shadow_the_roc_cores_and_is_counted() {
         let (mut lifecycle, window) = knocked_out_of_step();

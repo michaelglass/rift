@@ -1,4 +1,4 @@
-use super::matcher::MatchScope;
+use super::matcher::{MatchScope, Pool};
 use super::snapshot::PersistedLayout;
 use super::*;
 
@@ -199,7 +199,7 @@ impl LayoutEngine {
             .collect();
         let targets: Vec<_> = mappings.iter().map(|(_, target)| *target).collect();
         // Candidates still waiting in a replaced workspace lose their slots with its tree.
-        self.persistence.pending.retain(|_, saved| !targets.contains(&saved.workspace));
+        self.persistence.retain(|_, saved| !targets.contains(&saved.workspace));
         for &(source, target) in &mappings {
             let saved = snapshot
                 .loaded
@@ -229,6 +229,7 @@ impl LayoutEngine {
         }
 
         let mut scoped = 0usize;
+        let mut own = HashMap::default();
         for (window, mut saved) in snapshot.pending {
             let Some((_, target)) = mappings.iter().find(|(source, _)| *source == saved.workspace)
             else {
@@ -237,9 +238,8 @@ impl LayoutEngine {
             saved.workspace = *target;
             scoped += 1;
             // A process-local id can collide with a candidate that startup left pending elsewhere.
-            if let Some(previous) = self.persistence.pending.insert(window, saved) {
-                self.discard_saved_window(window, previous);
-            }
+            self.forget_persisted_window(window);
+            own.insert(window, saved);
         }
 
         let mut report = RestoreReport {
@@ -247,6 +247,7 @@ impl LayoutEngine {
             ..RestoreReport::default()
         };
         let scope = MatchScope::Workspaces(&targets);
+        let mut pool = Pool::Restore(&mut own);
         // Listed up front: a match moves a window into a later target, and it must not be seen
         // again there, where it would take the slot of a same-titled window.
         let live_windows: Vec<_> = (targets.iter())
@@ -264,7 +265,8 @@ impl LayoutEngine {
             };
             let frame = window.frame_monotonic();
             let evidence = WindowFingerprint::of(live, window);
-            let matched = self.reconcile_saved_window(window_store, live, &evidence, scope);
+            let matched =
+                self.reconcile_saved_window(window_store, live, &evidence, scope, &mut pool);
             report.matched += usize::from(matched);
             if !matched && self.floats.is_floating(live) {
                 self.floats.store_if_absent(target, live, frame);
@@ -291,11 +293,11 @@ impl LayoutEngine {
                 );
             }
         }
-        let unmatched: Vec<_> = (self.persistence.pending.iter())
-            .filter(|(_, saved)| targets.contains(&saved.workspace))
-            .map(|(window, _)| *window)
-            .collect();
-        self.discard_saved_windows(unmatched);
+        // The restore's own unmatched windows leave no trace; startup candidates in its targets went
+        // with the replaced trees.
+        for (window, saved) in own {
+            self.discard_saved_window(window, saved);
+        }
         report.unmatched = scoped.saturating_sub(report.matched);
         tracing::info!(path = %path.display(), ?report, "Persisted layout restore completed");
         Ok(report)

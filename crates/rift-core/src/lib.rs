@@ -21,6 +21,7 @@ pub mod mode_switch;
 pub mod modes;
 pub mod native_memory;
 pub mod parking;
+pub mod persistence;
 pub mod placement;
 pub mod plain;
 pub mod pointer;

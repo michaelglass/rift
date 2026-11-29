@@ -24,7 +24,7 @@ impl LayoutEngine {
         // The first forwarded snapshot can be empty or omit a display, and it disagrees with the
         // inventory while a display borrows a desktop. A display in native fullscreen has no
         // current Space, but its inventory still proves the Spaces it holds.
-        if self.persistence.unresolved_spaces.is_empty()
+        if !self.persistence.machine().any_unresolved()
             || expected_display_count == 0
             || inventory.values().filter(|spaces| !spaces.is_empty()).count()
                 < expected_display_count
@@ -36,8 +36,8 @@ impl LayoutEngine {
         {
             return;
         }
-        let saved = std::mem::take(&mut self.persistence.unresolved_spaces);
-        let opened = std::mem::take(&mut self.persistence.awaiting_topology);
+        use rift_core::persistence::{Opened, PersistenceEvent};
+        let (saved, opened) = self.persistence.topology_proven();
         let exists = |space: &SpaceId| inventory.values().any(|spaces| spaces.contains(space));
 
         let proposed: Vec<(SpaceId, SpaceId)> = current_spaces
@@ -87,7 +87,7 @@ impl LayoutEngine {
                 let connected = display.as_ref().is_some_and(|d| inventory.contains_key(d));
                 let fallback = current_spaces.first().filter(|_| !connected);
                 let Some(&(target, _, size)) = live_display.or(fallback) else {
-                    self.persistence.unresolved_spaces.insert(space);
+                    self.persistence.step(PersistenceEvent::StillUnresolved(space));
                     continue;
                 };
                 for id in self.workspaces.reading(window_store.read()).workspace_ids(space) {
@@ -101,7 +101,7 @@ impl LayoutEngine {
                     );
                 }
             } else if display.is_some() && live_display.is_none() {
-                self.persistence.unresolved_spaces.insert(space);
+                self.persistence.step(PersistenceEvent::StillUnresolved(space));
             } else {
                 let removed = self.workspaces.remove_space(window_store, space, |_| {
                     rift_core::workspaces::Successor::Unassign
@@ -112,8 +112,9 @@ impl LayoutEngine {
                 self.displays.step(rift_core::display_memory::DisplayEvent::Forgotten(space));
             }
         }
-        if opened {
-            self.settle_awaited_windows(window_store);
+        match opened {
+            Opened::Wait(discoveries) => self.settle_awaited_windows(window_store, discoveries),
+            Opened::NoWait => {}
         }
     }
 }

@@ -241,10 +241,7 @@ impl PersistedLayout {
                     self.display_last_space,
                 ),
             ),
-            persistence: PersistenceState {
-                pending: self.pending,
-                ..PersistenceState::default()
-            },
+            persistence: PersistenceState::loaded(self.pending),
         };
         StartingLayout {
             engine,
@@ -273,7 +270,7 @@ impl LayoutEngine {
                 .map(|space| space.get()),
             ..PersistedIdentities::default()
         };
-        for (&window, saved) in &self.persistence.pending {
+        for (&window, saved) in self.persistence.iter() {
             identities.windows.insert(window, saved.fingerprint.clone());
             if let Some(frame) = saved.frame {
                 floating.store(saved.workspace, window, frame);

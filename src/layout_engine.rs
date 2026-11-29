@@ -9,7 +9,7 @@ pub(crate) mod workspaces;
 pub(crate) use core_geometry::{
     Shadow, cg_rect, core_gaps, core_rect, layout_divergences, layout_shadows,
 };
-pub(crate) use engine::WindowLayoutInfo;
+pub(crate) use engine::{AwaitedDiscovery, WindowLayoutInfo};
 pub use engine::{
     EventResponse, LayoutCommand, LayoutEngine, LayoutEvent, LayoutEventOutcome, ResolvedWindow,
     RestoreReport, RestoreRequest, RestoreScope, RestoreSource, SpaceLayout, StartingLayout,

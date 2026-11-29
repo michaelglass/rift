@@ -5,7 +5,7 @@
 ## step.
 platform ""
 	requires {
-		[Model : model, Windows : windows, Mains : mains, Joined : joined, Trees : trees, Stacks : stacks, Traditionals : traditionals, Masters : masters, Floatings : floatings, Cols : cols, Sizes : sizes, Floats : floats, Remembered : remembered, Evicted : evicted, Cams : cams, Natives : natives] for core : {
+		[Model : model, Windows : windows, Mains : mains, Joined : joined, Trees : trees, Stacks : stacks, Traditionals : traditionals, Masters : masters, Floatings : floatings, Cols : cols, Sizes : sizes, Floats : floats, Remembered : remembered, Evicted : evicted, Cams : cams, Natives : natives, Persists : persists] for core : {
 			init : {} -> model,
 			step : model, Event -> { model : model, effects : List(Effect) },
 			bsp : BspShape -> List(Frame),
@@ -90,6 +90,9 @@ platform ""
 			native_init : {} -> natives,
 			native_step : natives, NativeEvent -> { model : natives, answer : NativeAnswer },
 			native_view : natives -> { model : natives, held : List(U64), batch : NativeBatchView },
+			persist_seed : PersistView -> persists,
+			persist_step : persists, PersistEvent -> { model : persists, answer : PersistAnswer },
+			persist_view : persists -> { model : persists, view : PersistView },
 			narrow : F64 -> F32,
 			bsp_tree_init : BspInsertion -> trees,
 			bsp_tree_seed : BspTreeSeed -> trees,
@@ -164,6 +167,10 @@ platform ""
 		"roc_native_step": native_step_for_host,
 		"roc_native_view": native_view_for_host,
 		"roc_native_release": native_release_for_host,
+		"roc_persist_seed": persist_seed_for_host,
+		"roc_persist_step": persist_step_for_host,
+		"roc_persist_view": persist_view_for_host,
+		"roc_persist_release": persist_release_for_host,
 		"roc_narrow": narrow_for_host,
 		"roc_bsp_tree_init": bsp_tree_init_for_host,
 		"roc_bsp_tree_seed": bsp_tree_seed_for_host,
@@ -263,7 +270,7 @@ platform ""
 		},
 	}
 
-import Boundary exposing [AxisQuestion, TranslateQuestion, FloatingLayout, BspShape, Frame, TraditionalShape, Strip, Placed, SettleQuestion, Settled, FloatingQuestion, Rect, ActivationQuestion, CandidateQuestion, DesktopQuestion, DisplayFollowQuestion, FollowAnswer, HidesQuestion, RemovalAnswer, RemovalQuestion, UntrackedAnswer, UntrackedQuestion, VerdictAnswer, WordAnswer, Admission, AdmitQuestion, CandidatesAnswer, CandidatesQuestion, DiscoveredAnswer, DiscoveredQuestion, DiscoveryAnswer, DiscoveryQuestion, AdmissionFacts, Change, InventoryQuestion, KeepsTransientQuestion, MisplacedQuestion, NativeTransientQuestion, NetQuestion, OutOfViewQuestion, PointerTargetQuestion, PresenceAnswer, PresenceQuestion, ReadAnswer, ReadQuestion, RetirementAnswer, RuleRefreshQuestion, RuleTargetsAnswer, RuleTargetsQuestion, SpaceAnswer, TitleChangeQuestion, VerdictAnswer, WindowAdmission, JoinedQuestion, JoinedView, PreviousQuestion, Reached, ResolveQuestion, StepQuestion, MaybeWord, Event, Effect, ReachedAnswer, EligibleQuestion, LifecycleEvent, PresentWindow, Invalidation, Revalidation, OwnershipEvent, Owned, WindowOwnership, WorkspaceSpace, SpaceActivation, JoinedEvent, Outcome, WorkspaceWindows, ModesQuestion, ModeVerdict, MainWindowEvent, NativeFocus, MainApp, SizesEvent, SizeRecord, AppMinimum, FloatsEvent, FloatFullscreenEntry, FloatFrameEntry, DisplayEvent, SpaceDisplay, EvictionEvent, EvictionRecord, CamerasEvent, CamAnswer, CamEntry, NativeEvent, NativeAnswer, NativeBatchView, FocusQuestion, FocusChoice, SwitchQuestion, SwitchChoice, DropQuestion, DropChoice, RelocationFactsWire, RelocationWire, PlaceQuestion, PlaceChoice, DisplayQuestion, DisplayChoice, GeometryQuestion, GeometryChoice, ModeQuestion, ModeChoice, RouteQuestion, RouteChoice, RulesQuestion, RulesChoice, EventRouteQuestion, EventRouteChoice, EmitsQuestion, QuarantineQuestion, TargetQuestion, TargetAnswer, RaiseQuestion, RaiseAnswer, BspTreeSeed, BspInsertion, BspTreeEvent, BspTreeAnswer, BspLayoutSlot, BspNodeSlot, BspTreeNode, Aspect, BspFramesQuestion, StackSettings, StackTreeSeed, StackTreeEvent, StackTreeAnswer, StackLayoutSlot, StackFramesQuestion, TraditionalSettings, TraditionalSeed, TraditionalEvent, MasterSettings, MasterStackSeed, MasterStackEvent, GroupLayoutQuestion, GroupLayoutAnswer, FloatingSeed, FloatingEvent, FloatingAnswer, FloatingLayoutQuestion, FloatingLayoutAnswer, ColumnsSettings, ColumnsSeed, ColumnsEvent, ColumnsAnswer]
+import Boundary exposing [AxisQuestion, TranslateQuestion, FloatingLayout, BspShape, Frame, TraditionalShape, Strip, Placed, SettleQuestion, Settled, FloatingQuestion, Rect, ActivationQuestion, CandidateQuestion, DesktopQuestion, DisplayFollowQuestion, FollowAnswer, HidesQuestion, RemovalAnswer, RemovalQuestion, UntrackedAnswer, UntrackedQuestion, VerdictAnswer, WordAnswer, Admission, AdmitQuestion, CandidatesAnswer, CandidatesQuestion, DiscoveredAnswer, DiscoveredQuestion, DiscoveryAnswer, DiscoveryQuestion, AdmissionFacts, Change, InventoryQuestion, KeepsTransientQuestion, MisplacedQuestion, NativeTransientQuestion, NetQuestion, OutOfViewQuestion, PointerTargetQuestion, PresenceAnswer, PresenceQuestion, ReadAnswer, ReadQuestion, RetirementAnswer, RuleRefreshQuestion, RuleTargetsAnswer, RuleTargetsQuestion, SpaceAnswer, TitleChangeQuestion, VerdictAnswer, WindowAdmission, JoinedQuestion, JoinedView, PreviousQuestion, Reached, ResolveQuestion, StepQuestion, MaybeWord, Event, Effect, ReachedAnswer, EligibleQuestion, LifecycleEvent, PresentWindow, Invalidation, Revalidation, OwnershipEvent, Owned, WindowOwnership, WorkspaceSpace, SpaceActivation, JoinedEvent, Outcome, WorkspaceWindows, ModesQuestion, ModeVerdict, MainWindowEvent, NativeFocus, MainApp, SizesEvent, SizeRecord, AppMinimum, FloatsEvent, FloatFullscreenEntry, FloatFrameEntry, DisplayEvent, SpaceDisplay, EvictionEvent, EvictionRecord, CamerasEvent, CamAnswer, CamEntry, NativeEvent, NativeAnswer, NativeBatchView, FocusQuestion, FocusChoice, SwitchQuestion, SwitchChoice, DropQuestion, DropChoice, RelocationFactsWire, RelocationWire, PlaceQuestion, PlaceChoice, DisplayQuestion, DisplayChoice, GeometryQuestion, GeometryChoice, ModeQuestion, ModeChoice, RouteQuestion, RouteChoice, RulesQuestion, RulesChoice, EventRouteQuestion, EventRouteChoice, EmitsQuestion, QuarantineQuestion, TargetQuestion, TargetAnswer, RaiseQuestion, RaiseAnswer, BspTreeSeed, BspInsertion, BspTreeEvent, BspTreeAnswer, BspLayoutSlot, BspNodeSlot, BspTreeNode, Aspect, BspFramesQuestion, StackSettings, StackTreeSeed, StackTreeEvent, StackTreeAnswer, StackLayoutSlot, StackFramesQuestion, TraditionalSettings, TraditionalSeed, TraditionalEvent, MasterSettings, MasterStackSeed, MasterStackEvent, GroupLayoutQuestion, GroupLayoutAnswer, FloatingSeed, FloatingEvent, FloatingAnswer, FloatingLayoutQuestion, FloatingLayoutAnswer, ColumnsSettings, ColumnsSeed, ColumnsEvent, ColumnsAnswer, PersistView, PersistEvent, PersistAnswer]
 
 ## The entries' results: each machine's box and what its step answers. They name the
 ## platform's model variables, so they live here, not in `Boundary`.
@@ -327,6 +334,12 @@ NativeStepped := { model : Box(Natives), answer : NativeAnswer }
 
 ## The native memory, unchanged, and what it owns.
 NativeViewed := { model : Box(Natives), held : List(U64), batch : NativeBatchView }
+
+## A startup restore's matching state after a change, and what it answered.
+PersistStepped := { model : Box(Persists), answer : PersistAnswer }
+
+## The matching state, unchanged, and its whole view.
+PersistViewed := { model : Box(Persists), view : PersistView }
 
 ## A BSP layout system's trees after an operation, and what it answered.
 BspTreeStepped := { model : Box(Trees), answer : BspTreeAnswer }
@@ -816,6 +829,29 @@ native_view_for_host = |boxed| {
 ## The host cannot release a `Box(Natives)`: only Roc knows its layout.
 native_release_for_host : Box(Natives) -> {}
 native_release_for_host = |_| {}
+
+## A startup restore's matching state (`rift_core::persistence::Persistence`), kept between
+## changes: seeded from a whole view (a load's awaiting windows, or a re-seed).
+persist_seed_for_host : PersistView -> Box(Persists)
+persist_seed_for_host = |view| Box.box((core.persist_seed)(view))
+
+## A change, and what the matching state answered.
+persist_step_for_host : Box(Persists), PersistEvent -> PersistStepped
+persist_step_for_host = |boxed, event| {
+	stepped = (core.persist_step)(Box.unbox(boxed), event)
+	{ model: Box.box(stepped.model), answer: stepped.answer }
+}
+
+## The whole state, and the machine back unchanged.
+persist_view_for_host : Box(Persists) -> PersistViewed
+persist_view_for_host = |boxed| {
+	viewed = (core.persist_view)(Box.unbox(boxed))
+	{ model: Box.box(viewed.model), view: viewed.view }
+}
+
+## The host cannot release a `Box(Persists)`: only Roc knows its layout.
+persist_release_for_host : Box(Persists) -> {}
+persist_release_for_host = |_| {}
 
 ## The mode table's verdict on an initiative.
 mode_verdict_for_host : ModesQuestion -> ModeVerdict

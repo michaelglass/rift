@@ -41,6 +41,7 @@ FAST_CUTS=(
     RIFT_EVICTIONS_RUNS=200    # rift-core-roc: the evictions (2000)
     RIFT_CAMERAS_RUNS=200      # rift-core-roc: the cameras (2000)
     RIFT_NATIVE_RUNS=200       # rift-core-roc: the native memory (2000)
+    RIFT_PERSISTENCE_RUNS=200  # rift-core-roc: the matching state (2000)
     RIFT_ENGINE_FOCUS_CASES=2000 # rift-core-roc: the engine's focus choices (20,000)
     RIFT_ENGINE_SWITCHING_CASES=2000 # rift-core-roc: the engine's switching choices (20,000)
     RIFT_ENGINE_DROP_CASES=2000 # rift-core-roc: the engine's drop choices (20,000)

@@ -1,6 +1,14 @@
 use super::*;
 use crate::layout_engine::systems::WindowChange;
 
+/// Which saved windows a live window is matched against.
+pub(super) enum Pool<'a> {
+    /// The startup restore's, awaiting their live identities.
+    Startup,
+    /// An explicit restore's, matched within the call and never awaiting, beside the startup's.
+    Restore(&'a mut HashMap<WindowId, SavedWindow>),
+}
+
 /// Which saved destinations a live window may adopt.
 #[derive(Clone, Copy)]
 pub(super) enum MatchScope<'a> {
@@ -27,7 +35,7 @@ impl LayoutEngine {
                     .expect("a listed workspace has a Space");
                 // A shared workspace carries its windows between native Spaces, while a
                 // per-display workspace is defined by the one it belongs to.
-                !self.persistence.unresolved_spaces.contains(&destination)
+                !self.persistence.machine().unresolved(&destination)
                     && (destination == space
                         || self.workspaces.effective_mode() == WorkspaceMode::Global)
             }
@@ -40,13 +48,14 @@ impl LayoutEngine {
     fn fuzzy_saved_window(
         &self,
         windows: Windows<'_>,
+        candidates: &[(WindowId, &SavedWindow)],
         live: &WindowFingerprint,
         scope: MatchScope<'_>,
     ) -> Option<WindowId> {
         let mut closest = None;
         let mut closest_delta = f64::INFINITY;
         let mut tied = false;
-        for (&window, saved) in &self.persistence.pending {
+        for &(window, saved) in candidates {
             let fingerprint = &saved.fingerprint;
             if !fingerprint.same_known_app(live)
                 || !fingerprint.same_title(live)
@@ -66,6 +75,26 @@ impl LayoutEngine {
         (!tied).then_some(closest).flatten()
     }
 
+    /// Every saved window a live one may be matched against: the startup's, and an explicit
+    /// restore's own (their keys are disjoint: a restore's window forgets the startup's under the
+    /// same key before it joins the pool).
+    fn candidates<'s>(&'s self, pool: &'s Pool<'_>) -> Vec<(WindowId, &'s SavedWindow)> {
+        let startup = self.persistence.iter().map(|(window, saved)| (*window, saved));
+        match pool {
+            Pool::Startup => startup.collect(),
+            Pool::Restore(own) => {
+                startup.chain(own.iter().map(|(window, saved)| (*window, saved))).collect()
+            }
+        }
+    }
+
+    fn take_saved(&mut self, pool: &mut Pool<'_>, window: WindowId) -> Option<SavedWindow> {
+        match pool {
+            Pool::Restore(own) if own.contains_key(&window) => own.remove(&window),
+            Pool::Restore(_) | Pool::Startup => self.persistence.remove(&window),
+        }
+    }
+
     /// Resolve what a live window means for pending restoration; true if it adopted a placement.
     ///
     /// Exact evidence proves its placeholder stale wherever it is: the window stays put if the
@@ -77,42 +106,49 @@ impl LayoutEngine {
         window: WindowId,
         live: &WindowFingerprint,
         scope: MatchScope<'_>,
+        pool: &mut Pool<'_>,
     ) -> bool {
-        let pending = &self.persistence.pending;
         let assigned = window_store.read().workspace_for_window(window);
-        let direct = pending
-            .get(&window)
-            .is_some_and(|saved| saved.fingerprint.same_process_window(live));
-        let exact = direct.then_some(window).or_else(|| {
-            pending
-                .iter()
-                .filter(|(_, saved)| saved.fingerprint.same_server_window(live))
-                .max_by_key(|(candidate, saved)| {
-                    (
-                        self.saved_window_in_scope(window_store.read(), saved, scope),
-                        Some(saved.workspace) == assigned,
-                        std::cmp::Reverse(**candidate),
-                    )
+        let (selected, stale) = {
+            let candidates = self.candidates(pool);
+            let direct = candidates.iter().any(|(candidate, saved)| {
+                *candidate == window && saved.fingerprint.same_process_window(live)
+            });
+            let exact = direct.then_some(window).or_else(|| {
+                (candidates.iter())
+                    .filter(|(_, saved)| saved.fingerprint.same_server_window(live))
+                    .max_by_key(|(candidate, saved)| {
+                        (
+                            self.saved_window_in_scope(window_store.read(), saved, scope),
+                            Some(saved.workspace) == assigned,
+                            std::cmp::Reverse(*candidate),
+                        )
+                    })
+                    .map(|(candidate, _)| *candidate)
+            });
+            let selected = exact
+                .or_else(|| self.fuzzy_saved_window(window_store.read(), &candidates, live, scope));
+            let stale: Vec<_> = (candidates.iter())
+                .filter(|(candidate, saved)| {
+                    Some(*candidate) != selected
+                        && (*candidate == window
+                            || (exact.is_some()
+                                && live.window_server_id.is_some()
+                                && saved.fingerprint.window_server_id == live.window_server_id))
                 })
                 .map(|(candidate, _)| *candidate)
-        });
-        let selected = exact.or_else(|| self.fuzzy_saved_window(window_store.read(), live, scope));
-        let stale = pending
-            .iter()
-            .filter(|(candidate, saved)| {
-                Some(**candidate) != selected
-                    && (**candidate == window
-                        || (exact.is_some()
-                            && live.window_server_id.is_some()
-                            && saved.fingerprint.window_server_id == live.window_server_id))
-            })
-            .map(|(candidate, _)| *candidate)
-            .collect();
-        self.discard_saved_windows(stale);
+                .collect();
+            (selected, stale)
+        };
+        for candidate in stale {
+            if let Some(saved) = self.take_saved(pool, candidate) {
+                self.discard_saved_window(candidate, saved);
+            }
+        }
         let Some(selected) = selected else {
             return false;
         };
-        let saved = self.persistence.pending.remove(&selected).expect("selected window is pending");
+        let saved = self.take_saved(pool, selected).expect("a selected window is a candidate");
         if self.saved_window_in_scope(window_store.read(), &saved, scope) {
             self.adopt_saved_window(window_store, selected, window, saved);
             return true;
@@ -185,16 +221,13 @@ impl LayoutEngine {
         app_id: Option<&str>,
         discovered_spaces: &[SpaceId],
     ) -> usize {
-        if self.persistence.awaiting_topology && !self.persistence.pending.is_empty() {
-            let discovery = (pid, app_id.map(str::to_owned), discovered_spaces.to_vec());
-            self.persistence.awaited_discoveries.push(discovery);
-        }
-        if !self.is_restoring() {
-            return 0;
+        use rift_core::persistence::Discovery;
+        match self.persistence.discovery_finished(pid, app_id, discovered_spaces) {
+            Discovery::Settle => {}
+            Discovery::Queued | Discovery::Nothing => return 0,
         }
         let finished = self
             .persistence
-            .pending
             .iter()
             .filter(|(window, saved)| {
                 (window.pid == pid
@@ -214,7 +247,11 @@ impl LayoutEngine {
 
     /// Catch up on what happened while the topology was unknown: windows assigned then, in
     /// discovery's own terms, and then the discoveries that finished.
-    pub(super) fn settle_awaited_windows(&mut self, window_store: &mut WindowsMut<'_>) {
+    pub(super) fn settle_awaited_windows(
+        &mut self,
+        window_store: &mut WindowsMut<'_>,
+        discoveries: Vec<AwaitedDiscovery>,
+    ) {
         let assigned: Vec<_> = (window_store.iter_windows())
             .filter_map(|(window, state)| {
                 let workspace = window_store.read().workspace_for_window(window)?;
@@ -229,7 +266,13 @@ impl LayoutEngine {
                     .expect("a listed workspace has a Space"),
             );
             if self.is_restoring()
-                && self.reconcile_saved_window(window_store, window, &live, scope)
+                && self.reconcile_saved_window(
+                    window_store,
+                    window,
+                    &live,
+                    scope,
+                    &mut Pool::Startup,
+                )
             {
                 let owner = window_store.read().workspace_for_window(window).unwrap_or(workspace);
                 let owner_space = self
@@ -240,12 +283,12 @@ impl LayoutEngine {
                 self.add_window_to_layout(window_store.read(), owner_space, window);
             }
         }
-        for (pid, app_id, spaces) in std::mem::take(&mut self.persistence.awaited_discoveries) {
+        for discovery in discoveries {
             self.discard_unmatched_candidates_for_app(
                 window_store.read(),
-                pid,
-                app_id.as_deref(),
-                &spaces,
+                discovery.pid,
+                discovery.app_id.as_deref(),
+                &discovery.spaces,
             );
         }
     }
@@ -262,7 +305,6 @@ impl LayoutEngine {
         let mut running: HashMap<&str, bool> = HashMap::default();
         let unmatchable = self
             .persistence
-            .pending
             .iter()
             .filter(|(window, saved)| {
                 let application_exists =

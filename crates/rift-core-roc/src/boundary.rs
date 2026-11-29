@@ -38,6 +38,9 @@ use rift_core::main_window::{
 use rift_core::native_memory::{
     Batch, Current, Decided, Decision, NativeEvent, Owned as NativeOwned,
 };
+use rift_core::persistence::{
+    Answered, Crossing, Discovery, Opened, PersistenceEvent, Restore, View as PersistView,
+};
 use rift_core::plain::{Answers, Fact, Nanos, Plain, Point, Rect, RequestId, Unasked, WindowId};
 use rift_core::topology::{
     self, Admission, DiscoveredSpace, DiscoveryStanding, Displays, Hold, MissionControl, Standing,
@@ -7288,6 +7291,173 @@ impl Drop for NativeBox {
     fn drop(&mut self) {
         // SAFETY: the box is this machine's and is never used again.
         unsafe { abi::roc_native_release(self.0) }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A startup restore's matching state.
+
+fn persist_view(view: PersistView<u64, u64, u64>, host: &abi::RocHost) -> abi::BoundaryPersistView {
+    use abi::BoundaryPersistRestoreTag as Tag;
+    let words =
+        |set: std::collections::BTreeSet<u64>| list(&set.into_iter().collect::<Vec<_>>(), host);
+    let restore = match view.restore {
+        Restore::Idle => union!(
+            BoundaryPersistRestore,
+            BoundaryPersistRestorePayload.idle,
+            Tag::Idle
+        ),
+        Restore::AwaitingTopology { awaiting, discoveries } => union!(
+            BoundaryPersistRestore,
+            BoundaryPersistRestorePayload.awaiting_topology(abi::BoundaryPersistWait {
+                awaiting: words(awaiting),
+                discoveries: list(&discoveries, host),
+            }),
+            Tag::AwaitingTopology
+        ),
+        Restore::Restoring { awaiting } => union!(
+            BoundaryPersistRestore,
+            BoundaryPersistRestorePayload.restoring(words(awaiting)),
+            Tag::Restoring
+        ),
+    };
+    abi::BoundaryPersistView {
+        restore,
+        unresolved: words(view.unresolved),
+    }
+}
+
+fn from_persist_view(view: &abi::BoundaryPersistView) -> PersistView<u64, u64, u64> {
+    use abi::BoundaryPersistRestoreTag as Tag;
+    let set = |words: &abi::RocListWith<u64, false>| words.as_slice().iter().copied().collect();
+    // SAFETY: each arm reads the payload its tag names.
+    let restore = match view.restore.tag {
+        Tag::Idle => Restore::Idle,
+        Tag::AwaitingTopology => {
+            let wait = unsafe { view.restore.borrow_payload_awaiting_topology_unchecked() };
+            Restore::AwaitingTopology {
+                awaiting: set(&wait.awaiting),
+                discoveries: wait.discoveries.as_slice().to_vec(),
+            }
+        }
+        Tag::Restoring => Restore::Restoring {
+            awaiting: set(unsafe { view.restore.borrow_payload_restoring_unchecked() }),
+        },
+    };
+    PersistView {
+        restore,
+        unresolved: set(&view.unresolved),
+    }
+}
+
+fn persist_event(
+    crossing: Crossing<u64, u64, u64>,
+    host: &abi::RocHost,
+) -> abi::BoundaryPersistEvent {
+    use abi::BoundaryPersistEventTag as Tag;
+    match crossing {
+        Crossing::Event(PersistenceEvent::TopologyAwaited { unresolved }) => union!(
+            BoundaryPersistEvent,
+            BoundaryPersistEventPayload.topology_awaited(list(&unresolved, host)),
+            Tag::TopologyAwaited
+        ),
+        Crossing::Event(PersistenceEvent::Gone(windows)) => union!(
+            BoundaryPersistEvent,
+            BoundaryPersistEventPayload.gone(list(&windows, host)),
+            Tag::Gone
+        ),
+        Crossing::Event(PersistenceEvent::StillUnresolved(space)) => union!(
+            BoundaryPersistEvent,
+            BoundaryPersistEventPayload.still_unresolved(space),
+            Tag::StillUnresolved
+        ),
+        Crossing::DiscoveryFinished(discovery) => union!(
+            BoundaryPersistEvent,
+            BoundaryPersistEventPayload.discovery_finished(discovery),
+            Tag::DiscoveryFinished
+        ),
+        Crossing::TopologyProven => union!(
+            BoundaryPersistEvent,
+            BoundaryPersistEventPayload.topology_proven,
+            Tag::TopologyProven
+        ),
+    }
+}
+
+fn from_persist_answer(a: &abi::BoundaryPersistAnswer) -> Answered<u64, u64> {
+    use abi::BoundaryPersistAnswerTag as Tag;
+    // SAFETY: each arm reads the payload its tag names.
+    match a.tag {
+        Tag::Nothing => Answered::Nothing,
+        Tag::Discovery => {
+            Answered::Discovery(match unsafe { a.borrow_payload_discovery_unchecked() } {
+                abi::BoundaryPersistDiscovery::Queued => Discovery::Queued,
+                abi::BoundaryPersistDiscovery::Settle => Discovery::Settle,
+                abi::BoundaryPersistDiscovery::Nothing => Discovery::Nothing,
+            })
+        }
+        Tag::Proven => {
+            let proven = unsafe { a.borrow_payload_proven_unchecked() };
+            let opened = match proven.opened.tag {
+                abi::BoundaryPersistOpenedTag::NoWait => Opened::NoWait,
+                abi::BoundaryPersistOpenedTag::Wait => Opened::Wait(
+                    unsafe { proven.opened.borrow_payload_wait_unchecked() }.as_slice().to_vec(),
+                ),
+            };
+            Answered::Proven {
+                saved: proven.saved.as_slice().iter().copied().collect(),
+                opened,
+            }
+        }
+    }
+}
+
+/// The matching state's box, which only Roc can read or free; only the `roc_persist_*` entries
+/// make and take one. Dropping it releases the machine.
+pub(crate) struct PersistBox(abi::RocBox);
+
+impl PersistBox {
+    pub(crate) fn seeded(view: PersistView<u64, u64, u64>, host: &abi::RocHost) -> PersistBox {
+        // SAFETY: the view's lists are given to Roc, which owns them from here.
+        PersistBox(unsafe { abi::roc_persist_seed(persist_view(view, host)) })
+    }
+
+    /// The raw box, handed to Roc (see [`LifecycleBox::into_raw`]).
+    fn into_raw(self) -> abi::RocBox {
+        let raw = self.0;
+        std::mem::forget(self);
+        raw
+    }
+
+    /// A change: the machine after it, and what it answered.
+    pub(crate) fn step(
+        self,
+        crossing: Crossing<u64, u64, u64>,
+        host: &abi::RocHost,
+    ) -> (PersistBox, Answered<u64, u64>) {
+        // SAFETY: the box is this machine's, given to the step; its successor comes back. The
+        // answer is read in full, then released (its lists with it).
+        let stepped =
+            unsafe { abi::roc_persist_step(self.into_raw(), persist_event(crossing, host)) };
+        let answer = from_persist_answer(&stepped.answer);
+        unsafe { stepped.answer.decref(host) };
+        (PersistBox(stepped.model), answer)
+    }
+
+    /// The whole state.
+    pub(crate) fn view(self, host: &abi::RocHost) -> (PersistBox, PersistView<u64, u64, u64>) {
+        // SAFETY: as in `step`; the view is Roc's answer, owned here, read in full, released.
+        let viewed = unsafe { abi::roc_persist_view(self.into_raw()) };
+        let view = from_persist_view(&viewed.view);
+        unsafe { viewed.view.decref(host) };
+        (PersistBox(viewed.model), view)
+    }
+}
+
+impl Drop for PersistBox {
+    fn drop(&mut self) {
+        // SAFETY: the box is this machine's and is never used again.
+        unsafe { abi::roc_persist_release(self.0) }
     }
 }
 

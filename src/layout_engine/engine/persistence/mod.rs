@@ -116,34 +116,131 @@ impl WindowFingerprint {
 /// snapshot was read; a tiled window also holds a tree slot there, while a floating window (`frame`
 /// is set) exists only here until it matches.
 #[derive(Debug)]
-struct SavedWindow {
+pub(super) struct SavedWindow {
     fingerprint: WindowFingerprint,
     workspace: VirtualWorkspaceId,
     frame: Option<CGRect>,
 }
 
-/// Restoration in progress. Live windows are described by `WindowStore` and have no entry here, so
-/// once matching finishes this state is empty and every window path skips it in O(1).
+/// An application discovery that finished while the startup restore waited for the topology, in
+/// `discard_unmatched_candidates_for_app`'s terms, to replay once saved destinations mean
+/// something. `sequence` names it to the Roc twin, which keeps only that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AwaitedDiscovery {
+    // Read only by the Roc twin.
+    #[cfg_attr(not(feature = "roc-core"), allow(dead_code))]
+    pub(crate) sequence: u64,
+    pub(crate) pid: pid_t,
+    pub(crate) app_id: Option<String>,
+    pub(crate) spaces: Vec<SpaceId>,
+}
+
+/// A startup restore: the saved windows' entries (engine-held, keyed by the saved window) and the
+/// matching state, the core's machine, which refers to them only by key. Every change goes through
+/// here, so the machine's awaiting keys are the entries' keys. Live windows are described by
+/// `WindowStore` and have no entry here, so once matching finishes this is empty and every window
+/// path skips it in O(1).
 #[derive(Debug, Default)]
 pub(super) struct PersistenceState {
-    pending: HashMap<WindowId, SavedWindow>,
-    /// True until a startup restore has seen a complete display topology.
-    awaiting_topology: bool,
-    /// Application discoveries finished before that, in `discard_unmatched_candidates_for_app`'s
-    /// terms, to replay once saved destinations mean something.
-    awaited_discoveries: Vec<(pid_t, Option<String>, Vec<SpaceId>)>,
-    /// Saved native Spaces not proven to exist. They are destinations for nothing, which keeps
-    /// their workspaces intact for a display that may return.
-    unresolved_spaces: BTreeSet<SpaceId>,
+    saved: HashMap<WindowId, SavedWindow>,
+    machine: crate::roc_twin::TwinnedPersistence,
+    /// The last discovery's sequence.
+    discoveries: u64,
+}
+
+impl PersistenceState {
+    /// A loaded snapshot's saved windows, awaiting a match.
+    pub(super) fn loaded(saved: HashMap<WindowId, SavedWindow>) -> Self {
+        let machine = crate::roc_twin::TwinnedPersistence::loaded(saved.keys().copied());
+        PersistenceState { saved, machine, discoveries: 0 }
+    }
+
+    pub(super) fn remove(&mut self, window: &WindowId) -> Option<SavedWindow> {
+        let saved = self.saved.remove(window)?;
+        self.step(rift_core::persistence::PersistenceEvent::Gone(vec![*window]));
+        Some(saved)
+    }
+
+    /// Keeps the saved windows `keep` holds; the rest are gone.
+    pub(super) fn retain(&mut self, mut keep: impl FnMut(&WindowId, &SavedWindow) -> bool) {
+        let gone: Vec<_> = (self.saved.iter())
+            .filter(|(window, saved)| !keep(window, saved))
+            .map(|(window, _)| *window)
+            .collect();
+        for window in &gone {
+            self.saved.remove(window);
+        }
+        self.step(rift_core::persistence::PersistenceEvent::Gone(gone));
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&WindowId, &SavedWindow)> {
+        self.saved.iter()
+    }
+
+    #[cfg(test)]
+    pub(super) fn get(&self, window: &WindowId) -> Option<&SavedWindow> { self.saved.get(window) }
+
+    pub(super) fn len(&self) -> usize { self.saved.len() }
+
+    pub(super) fn machine(&self) -> &crate::roc_twin::RiftPersistence { &self.machine }
+
+    pub(super) fn step(
+        &mut self,
+        event: rift_core::persistence::PersistenceEvent<WindowId, SpaceId>,
+    ) {
+        use rift_core::persistence::{Answered, Crossing};
+        match self.machine.cross(Crossing::Event(event)) {
+            Answered::Nothing => {}
+            answer @ (Answered::Discovery(_) | Answered::Proven { .. }) => {
+                unreachable!("an event answers nothing, not {answer:?}")
+            }
+        }
+    }
+
+    /// An application's discovery finished (in `discard_unmatched_candidates_for_app`'s terms).
+    pub(super) fn discovery_finished(
+        &mut self,
+        pid: pid_t,
+        app_id: Option<&str>,
+        spaces: &[SpaceId],
+    ) -> rift_core::persistence::Discovery {
+        use rift_core::persistence::{Answered, Crossing};
+        self.discoveries += 1;
+        let discovery = AwaitedDiscovery {
+            sequence: self.discoveries,
+            pid,
+            app_id: app_id.map(str::to_owned),
+            spaces: spaces.to_vec(),
+        };
+        match self.machine.cross(Crossing::DiscoveryFinished(discovery)) {
+            Answered::Discovery(discovery) => discovery,
+            answer @ (Answered::Nothing | Answered::Proven { .. }) => {
+                unreachable!("a discovery answers a discovery, not {answer:?}")
+            }
+        }
+    }
+
+    pub(super) fn topology_proven(
+        &mut self,
+    ) -> (
+        BTreeSet<SpaceId>,
+        rift_core::persistence::Opened<AwaitedDiscovery>,
+    ) {
+        use rift_core::persistence::{Answered, Crossing};
+        match self.machine.cross(Crossing::TopologyProven) {
+            Answered::Proven { saved, opened } => (saved, opened),
+            answer @ (Answered::Nothing | Answered::Discovery(_)) => {
+                unreachable!("a proof answers what it took, not {answer:?}")
+            }
+        }
+    }
 }
 
 impl LayoutEngine {
-    pub(super) fn is_restoring(&self) -> bool {
-        !self.persistence.pending.is_empty() && !self.persistence.awaiting_topology
-    }
+    pub(super) fn is_restoring(&self) -> bool { self.persistence.machine().restoring() }
 
     pub(super) fn saved_space_is_unresolved(&self, space: Option<SpaceId>) -> bool {
-        space.is_some_and(|space| self.persistence.unresolved_spaces.contains(&space))
+        space.is_some_and(|space| self.persistence.machine().unresolved(&space))
     }
 
     pub(super) fn observe_window_for_persistence(
@@ -168,21 +265,22 @@ impl LayoutEngine {
             height: size.height,
             app_id: app_id.filter(|app_id| !app_id.trim().is_empty()).map(str::to_owned),
         };
-        self.reconcile_saved_window(window_store, window, &live, matcher::MatchScope::Space(space))
+        let scope = matcher::MatchScope::Space(space);
+        self.reconcile_saved_window(window_store, window, &live, scope, &mut matcher::Pool::Startup)
     }
 
     pub(super) fn forget_persisted_window(&mut self, window: WindowId) {
-        if let Some(saved) = self.persistence.pending.remove(&window) {
+        if let Some(saved) = self.persistence.remove(&window) {
             self.discard_saved_window(window, saved);
         }
     }
 
     pub(super) fn forget_persisted_app(&mut self, pid: pid_t) {
-        self.persistence.pending.retain(|window, _| window.pid != pid);
+        self.persistence.retain(|window, _| window.pid != pid);
     }
 
     pub(super) fn forget_persisted_workspace(&mut self, workspace: VirtualWorkspaceId) {
-        self.persistence.pending.retain(|_, saved| saved.workspace != workspace);
+        self.persistence.retain(|_, saved| saved.workspace != workspace);
     }
 }
 

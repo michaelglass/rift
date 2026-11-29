@@ -1,6 +1,6 @@
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 
-use super::matcher::MatchScope;
+use super::matcher::{MatchScope, Pool};
 use super::*;
 use crate::actor::app::WindowInfo;
 use crate::common::config::LayoutMode;
@@ -139,7 +139,13 @@ fn observe(
     live: &WindowFingerprint,
 ) -> bool {
     engine.is_restoring()
-        && engine.reconcile_saved_window(store, window, live, MatchScope::Space(space))
+        && engine.reconcile_saved_window(
+            store,
+            window,
+            live,
+            MatchScope::Space(space),
+            &mut Pool::Startup,
+        )
 }
 
 fn restore(
@@ -307,9 +313,9 @@ fn restores_legacy_slots_and_atomically_installs_workspace_contents() {
         let canonical = loaded.serialize_to_string(joined.view());
         assert!(!canonical.contains("\"workspace_layouts\":"));
         let (reloaded, _) = load(&canonical);
-        assert_eq!(reloaded.persistence.pending[&win(9, 3)].workspace, id);
+        assert_eq!(reloaded.persistence.get(&win(9, 3)).unwrap().workspace, id);
         assert_eq!(
-            reloaded.persistence.pending[&win(9, 3)].frame,
+            reloaded.persistence.get(&win(9, 3)).unwrap().frame,
             Some(CGRect::new(CGPoint::new(12.0, 34.0), CGSize::new(400.0, 300.0))),
         );
     }
@@ -440,7 +446,7 @@ fn restores_legacy_slots_and_atomically_installs_workspace_contents() {
         engine.workspaces.reading(store.view()).workspace_space(target),
         Some(c)
     );
-    assert!(engine.persistence.pending.is_empty());
+    assert!(engine.persistence.len() == 0);
 }
 
 #[test]
@@ -1155,7 +1161,7 @@ fn a_window_saved_only_in_an_obsolete_layout_stays_its_workspaces_member() {
         &file[end..]
     );
     let (loaded, _) = load(&file);
-    let saved = &loaded.persistence.pending[&elsewhere];
+    let saved = &loaded.persistence.get(&elsewhere).unwrap();
     assert_eq!((saved.workspace, saved.frame), (id, None));
     assert!(!loaded.workspaces[id].layout_system.contains_layout(other));
     assert!(!tree(&loaded, id).contains(&elsewhere));
@@ -1529,4 +1535,185 @@ fn a_hidden_display_resyncs_its_spaces_widths() {
     assert_eq!(ratio(&engine), 0.4, "the display's widths");
     engine.update_space_display(store.view(), space, None);
     assert_eq!(ratio(&engine), default_ratio, "hidden: the defaults");
+}
+
+/// Saved by the engine before restoration's matching state became the core's machine (two
+/// Spaces; a tiled pair, one of them floating with a frame, and a lone tiled window), and the
+/// same engine's save of it once loaded.
+const BEFORE_MATCHING_MACHINE: &str = include_str!("fixtures/before_matching_machine.ron");
+const BEFORE_MATCHING_MACHINE_RESAVED: &str =
+    include_str!("fixtures/before_matching_machine.resaved.ron");
+
+#[test]
+fn a_file_saved_before_the_matching_machine_loads_and_saves_as_it_did() {
+    use rift_core::persistence::Restore;
+    let (a, b) = (SpaceId::new(901), SpaceId::new(902));
+    let (mut engine, store) = load(BEFORE_MATCHING_MACHINE);
+    let (on_a, on_b) = (ws(&engine, store.view(), a, 0), ws(&engine, store.view(), b, 0));
+    let frame = CGRect::new(CGPoint::new(12.0, 34.0), CGSize::new(400.0, 300.0));
+    let expected = [
+        (win(9, 1), on_a, None),
+        (win(9, 2), on_a, Some(frame)),
+        (win(7, 4), on_b, None),
+    ];
+    assert_eq!(engine.persistence.len(), expected.len());
+    for (window, workspace, frame) in expected {
+        let saved = engine.persistence.get(&window).unwrap();
+        assert_eq!(
+            format!("{:?}", saved.fingerprint),
+            format!("{:?}", evidence(window))
+        );
+        assert_eq!((saved.workspace, saved.frame), (workspace, frame), "{window:?}");
+    }
+    assert!(engine.is_restoring());
+    assert_eq!(
+        engine.serialize_to_string(store.view()),
+        BEFORE_MATCHING_MACHINE_RESAVED
+    );
+
+    engine.await_topology(store.view().core.catalog());
+    assert_eq!(
+        engine.persistence.machine().restore(),
+        &Restore::AwaitingTopology {
+            awaiting: expected.iter().map(|(window, ..)| *window).collect(),
+            discoveries: Vec::new(),
+        }
+    );
+    assert!(engine.saved_space_is_unresolved(Some(a)) && engine.saved_space_is_unresolved(Some(b)));
+    assert!(!engine.is_restoring());
+}
+
+/// Faithful to the engine before the machine: an explicit restore during a startup's wait for the
+/// topology does not wait. It matches at once against the windows in the workspaces it replaces
+/// and leaves none of its own saved windows awaiting; startup candidates in those workspaces go
+/// with their trees, and the startup's other candidates keep waiting.
+#[test]
+fn an_explicit_restore_during_the_startup_wait_matches_at_once_and_leaves_nothing_waiting() {
+    let settings = VirtualWorkspaceSettings::default();
+    let (a, b) = (SpaceId::new(901), SpaceId::new(902));
+    let (replaced, elsewhere, explicit, absent) = (win(9, 1), win(7, 4), win(8, 5), win(8, 6));
+    let checkpoint = session(&settings, &[
+        (a, "display-a", &[replaced]),
+        (b, "display-b", &[elsewhere]),
+    ]);
+    let (mut engine, mut store) = boot(&settings, &checkpoint);
+    assert!(engine.persistence.machine().waits_for_topology());
+    let target = ws(&engine, store.view(), a, 0);
+    open(&mut engine, &mut store.view_mut(), target, explicit);
+
+    let file = session(&settings, &[(a, "display-a", &[explicit, absent])]);
+    let source = RestoreSource::CurrentSpace;
+    let report = restore(
+        &mut engine,
+        &mut store.view_mut(),
+        &file,
+        RestoreScope::Space,
+        a,
+        source,
+    )
+    .unwrap();
+    assert_eq!((report.matched, report.unmatched), (1, 1));
+    for gone in [replaced, explicit, absent] {
+        assert!(engine.persistence.get(&gone).is_none(), "{gone:?}");
+    }
+    assert_eq!(
+        engine.persistence.machine().restore(),
+        &rift_core::persistence::Restore::AwaitingTopology {
+            awaiting: [elsewhere].into(),
+            discoveries: Vec::new(),
+        }
+    );
+}
+
+/// An explicit restore's live window is matched against the startup's candidates too: exact
+/// evidence proves a startup candidate elsewhere stale, and it goes.
+#[test]
+fn an_explicit_restore_proves_a_startup_candidate_elsewhere_stale() {
+    let settings = VirtualWorkspaceSettings::default();
+    let (a, b) = (SpaceId::new(901), SpaceId::new(902));
+    let (elsewhere, restarted, saved) = (win(7, 4), win(7, 9), win(8, 5));
+    let checkpoint = session(&settings, &[
+        (a, "display-a", &[]),
+        (b, "display-b", &[elsewhere]),
+    ]);
+    let (mut engine, mut store) = boot(&settings, &checkpoint);
+    let target = ws(&engine, store.view(), a, 0);
+    // The startup candidate's own window, under a new process-local id, now in the target.
+    store.view_mut().insert_manageable_window(restarted, live_state(elsewhere));
+    assert!(engine.workspaces.assign_window_to_workspace(
+        &mut store.view_mut(),
+        a,
+        restarted,
+        target
+    ));
+    engine.add_window_to_layout(store.view(), a, restarted);
+
+    let file = session(&settings, &[(a, "display-a", &[saved])]);
+    let source = RestoreSource::CurrentSpace;
+    restore(
+        &mut engine,
+        &mut store.view_mut(),
+        &file,
+        RestoreScope::Space,
+        a,
+        source,
+    )
+    .unwrap();
+    assert!(engine.persistence.get(&elsewhere).is_none());
+    assert_eq!(
+        engine.persistence.machine().restore(),
+        &rift_core::persistence::Restore::Idle
+    );
+}
+
+/// A saved window of an explicit restore under a startup candidate's key replaces it: the startup
+/// candidate goes, and nothing under that key keeps waiting.
+#[test]
+fn an_explicit_restores_window_under_a_startup_candidates_key_replaces_it() {
+    let settings = VirtualWorkspaceSettings::default();
+    let (a, b) = (SpaceId::new(901), SpaceId::new(902));
+    let shared = win(7, 4);
+    let checkpoint = session(&settings, &[(a, "display-a", &[]), (b, "display-b", &[shared])]);
+    let (mut engine, mut store) = boot(&settings, &checkpoint);
+    let file = session(&settings, &[(a, "display-a", &[shared])]);
+    let source = RestoreSource::CurrentSpace;
+    restore(
+        &mut engine,
+        &mut store.view_mut(),
+        &file,
+        RestoreScope::Space,
+        a,
+        source,
+    )
+    .unwrap();
+    assert!(engine.persistence.get(&shared).is_none());
+    assert_eq!(
+        engine.persistence.machine().restore(),
+        &rift_core::persistence::Restore::Idle
+    );
+}
+
+/// A discovery that finishes while the startup restore waits for the topology is kept, and
+/// replayed once the topology is proven: the app's unmatched candidates go then, not before.
+#[test]
+fn a_discovery_during_the_wait_is_replayed_when_the_topology_is_proven() {
+    let settings = VirtualWorkspaceSettings::default();
+    let space = SpaceId::new(900);
+    let saved = win(9, 1);
+    let checkpoint = session(&settings, &[(space, "display", &[saved])]);
+    let (mut engine, mut store) = boot(&settings, &checkpoint);
+    assert_eq!(
+        engine.discard_unmatched_candidates_for_app(store.view(), saved.pid, None, &[space]),
+        0
+    );
+    assert!(engine.persistence.get(&saved).is_some(), "kept while waiting");
+    resolve(&mut engine, &mut store.view_mut(), &[(space, "display")], &[(
+        "display",
+        &[space],
+    )]);
+    assert!(engine.persistence.get(&saved).is_none(), "replayed once proven");
+    assert_eq!(
+        engine.persistence.machine().restore(),
+        &rift_core::persistence::Restore::Idle
+    );
 }
