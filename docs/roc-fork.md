@@ -1792,16 +1792,16 @@ lines of the code that chooses (verified against the source):
 | `handle_event_inner` WindowObserved | relocation is tried only from a known source to another workspace (before `settle`) | 11 | missed, E1 (events) |
 | `handle_event_inner` WindowObserved | the kept selection is restored only if the layout still holds it | 14 | missed, E1 (events) |
 | `handle_event_inner` AppClosed | each workspace's last focus is cleared when it is the quitting app's | 3 | missed, E1 (events) |
-| `handle_command` | the focused window's floating display geometry is cleared before the floating toggle routes, refused or not | 3 | core in E1j-1, Roc in E1j-2 |
-| `handle_command` Unfloat | target workspace: the window's, else the active one; neither returns early with the window still floating; re-tiled only with a layout; no command Space unfloats without re-tiling | 26 | core in E1j-1, Roc in E1j-2 |
-| `handle_command` Float | the tree is left only if the window is assigned (the requested-frame maths is config/Geometry) | 5 | core in E1j-1, Roc in E1j-2 |
-| `handle_command` Fullscreen Enter | the saved frame goes to the window's workspace, else the active one, only with a Space and a frame | 16 | core in E1j-1, Roc in E1j-2 |
-| `handle_command` RotateMasterStack | forgets the native layout only if the rotation changed something (other commands forget up front) | 3 | core in E1j-1, Roc in E1j-2 |
-| `handle_command` ScrollStrip | no excess from the system resets the scroll run, outside `boundary` | 4 | core in E1j-1, Roc in E1j-2 |
+| `handle_command` | the focused window's floating display geometry is cleared before the floating toggle routes, refused or not | 3 | core in E1j-1, Roc in E1j-2 (done) |
+| `handle_command` Unfloat | target workspace: the window's, else the active one; neither returns early with the window still floating; re-tiled only with a layout; no command Space unfloats without re-tiling | 26 | core in E1j-1, Roc in E1j-2 (done) |
+| `handle_command` Float | the tree is left only if the window is assigned (the requested-frame maths is config/Geometry) | 5 | core in E1j-1, Roc in E1j-2 (done) |
+| `handle_command` Fullscreen Enter | the saved frame goes to the window's workspace, else the active one, only with a Space and a frame | 16 | core in E1j-1, Roc in E1j-2 (done) |
+| `handle_command` RotateMasterStack | forgets the native layout only if the rotation changed something (other commands forget up front) | 3 | core in E1j-1, Roc in E1j-2 (done) |
+| `handle_command` ScrollStrip | no excess from the system resets the scroll run, outside `boundary` | 4 | core in E1j-1, Roc in E1j-2 (done) |
 | `handle_virtual_workspace_command` MoveWindowToWorkspace | the selector names "next"/"prev" string-matched into step directions | 25 | missed, E1 (workspaces), or parse at the boundary |
 | `handle_virtual_workspace_command` SetWorkspaceLayout | windows raised and focus kept only if the workspace is shown | 20 | missed, E1 (modes/workspaces) |
 | `switch_workspace_layout_mode` | a temporarily unavailable window rejoins as non-participating (not in the plan); a dead `get_mut` refusal after the core said Switch | 6 | missed, E1 (modes) |
-| `relocate_window_to_workspace` | floating focus cleared unless the move was directional (belongs in `Relocation::Move`'s afterwards) | 3 | core in E1j-1, Roc in E1j-2 |
+| `relocate_window_to_workspace` | floating focus cleared unless the move was directional (belongs in `Relocation::Move`'s afterwards) | 3 | core in E1j-1, Roc in E1j-2 (done) |
 | `activate_workspace`, `navigate_to_workspace` | an activation the store reports unchanged gives an empty response (the choice sits inside `WorkspaceStore`) | 6 | missed, E1 (workspaces) |
 | `WorkspaceStore::ensure_space_initialized` (model) | which workspace a Space first shows: its first, a Global repair, or the default set with `default_workspace` selected | 25 | missed, E1 (workspaces; E1b's table promised it) |
 
@@ -1902,7 +1902,32 @@ by move).
 - Plants 10/10; two first survived (the toggle's geometry clear, the in-strip reset), now
   pinned by engine tests.
 
+**E1j-2 (2026-11-29): the command bodies decided in Roc** (policy (a), fill by move).
+- ROUTES: `GeometryClearAsk`, `RejoinAsk`, `FloatedAsk`, `SavedFrameAsk`, `RotatedAsk`,
+  `StripScrollAsk`. Words only cross (`GeometryClear(FocusWire)`, `UnfloatFactsWire`,
+  `FloatFactsWire` with `{ options, frame: Bool }`, `SavedFrameQuestion { home, frame: Bool }`,
+  `Rotated(Bool)`, `StripScroll(Bool)`); the window, workspace, layout, requested frame's facts,
+  saved frame and edge stay the engine's.
+- The differential reaches every new answer (70 shapes at 20,000).
+- Policy test `an_e1j_word_is_the_roc_cores`: four differing words act, counted; five naming a
+  payload the facts lack leave the Rust answer, counted.
+- Plants 8/8: six Roc decisions, the wire, a fill.
+- With E1j-2 (and the five command-Space fixes before it), E1j is done.
+
 ### Follow-ups (named, not scheduled)
+
+- **`is_window_in_active_workspace(space, wid)` is true for a window of another Space's
+  workspace** (`src/model/virtual_workspace.rs`). It reads `assigned_on(space, wid)`: a window
+  assigned to a workspace on another Space reads as none there, and none answers true ("in the
+  active workspace"), as does a window in no workspace. A caller filtering "the windows to show on
+  this Space" would then show another display's window. To check as a possible bug in the reverse
+  sweep after E1k (who calls it, with which windows), same treatment: a failing test and a fix if
+  reachable, unrepresentable if not.
+- **`rejection_needs_removal(state, layout, wid, space)` reads only the event's Space**
+  (`src/actor/reactor/utils.rs`, from window discovery). A rejected window needs removal if it is
+  assigned on `space` or floating; one assigned to a workspace on another Space, and not floating,
+  reads as needing none, so it could stay in that workspace's records after its rule rejected it.
+  To check in the same sweep, same treatment.
 
 - **The listing's Space as a type, not a convention.** Several engine paths
   `expect("a listed workspace has a Space")`: the invariant lives in a convention. When the
@@ -1921,7 +1946,7 @@ by move).
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1j-2, the command bodies decided in Roc.
+- Next: E1k, the typed selector at the boundary, SetWorkspaceLayout's response, activation-unchanged, ensure_space_initialized into the workspaces core, and the mode switch's unavailable rejoin and dead `get_mut`.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

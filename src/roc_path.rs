@@ -883,6 +883,132 @@ mod tests {
         assert_eq!(family.divergences(), 9);
     }
 
+    /// The command bodies' words are the Roc core's too: a refused unfloat where Rust rejoins,
+    /// a frame left as is where Rust stores it, a snapshot kept where Rust forgets it, and a
+    /// cleared geometry where Rust clears none are what happen, counted; a word naming a payload the
+    /// facts do not have (a tree with no layout, a stored frame with no facts for it, a save with no
+    /// frame, an edge with no excess, a clear with no focus) leaves the Rust answer, counted.
+    #[test]
+    fn an_e1j_word_is_the_roc_cores() {
+        use rift_core::routing::{
+            FloatFacts, FloatOptions, Floated, FloatedAsk, Focus, FrameHome, GeometryClear,
+            GeometryClearAsk, Rejoin, RejoinAsk, RejoinRefusal, Requested, Rotated, RotatedAsk,
+            RouteChoice, SavedFrame, SavedFrameAsk, StripScroll, StripScrollAsk, UnfloatFacts,
+        };
+
+        use super::{Family, Report, filled_under};
+        let family = Family::new();
+        let route = |ask, roc| filled_under(Report::Counted, &family, "test", ask, roc);
+        let custom = |frame| FloatFacts::Assigned {
+            workspace: 1u8,
+            options: FloatOptions::Custom,
+            frame,
+        };
+        // Acts.
+        assert_eq!(
+            route(
+                RejoinAsk(UnfloatFacts::Laid { workspace: 1u8, layout: 'L' }),
+                RouteChoice::Rejoin(Rejoin::Refused(RejoinRefusal::WorkspaceHasNoLayout))
+            ),
+            Rejoin::Refused(RejoinRefusal::WorkspaceHasNoLayout)
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                FloatedAsk(custom(Some('F'))),
+                RouteChoice::Floated(Floated::LeaveTree {
+                    workspace: (),
+                    frame: Requested::AsIs
+                })
+            ),
+            Floated::LeaveTree {
+                workspace: 1,
+                frame: Requested::AsIs
+            }
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                RotatedAsk { workspace: 1u8, changed: true },
+                RouteChoice::Rotated(Rotated::Kept)
+            ),
+            Rotated::Kept
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                GeometryClearAsk(Focus::Floating(7u32)),
+                RouteChoice::GeometryClear(GeometryClear::Nothing)
+            ),
+            GeometryClear::Nothing
+        );
+        assert_eq!(family.divergences(), 4);
+        // Unfillable: the Rust answer stands.
+        assert_eq!(
+            route(
+                RejoinAsk(UnfloatFacts::Unlaid),
+                RouteChoice::Rejoin(Rejoin::Tree { workspace: (), layout: () })
+            ),
+            Rejoin::Refused(RejoinRefusal::WorkspaceHasNoLayout)
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                FloatedAsk(custom(None::<char>)),
+                RouteChoice::Floated(Floated::LeaveTree {
+                    workspace: (),
+                    frame: Requested::Store(())
+                })
+            ),
+            Floated::LeaveTree {
+                workspace: 1,
+                frame: Requested::AsIs
+            }
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                SavedFrameAsk {
+                    home: FrameHome::Workspace(1u8),
+                    frame: None::<char>
+                },
+                RouteChoice::SavedFrame(SavedFrame::Save { workspace: (), frame: () })
+            ),
+            SavedFrame::Unsaved
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                StripScrollAsk(None::<char>),
+                RouteChoice::StripScroll(StripScroll::AtEdge(()))
+            ),
+            StripScroll::Reset
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                GeometryClearAsk(Focus::<u32>::Unfocused),
+                RouteChoice::GeometryClear(GeometryClear::Clear(()))
+            ),
+            GeometryClear::Nothing
+        );
+        assert_eq!(family.divergences(), 9);
+    }
+
     use rift_core::focus::plain::Desktop;
     use rift_core::lifecycle::WorkspaceMode;
     use rift_core::plain::Fact;

@@ -1222,12 +1222,43 @@ Boundary := [].{
 
 	RecordedWire := [Floating, Tiled]
 
+	GeometryClearWire := [Clear, Nothing]
+
+	## A window being unfloated, as its own workspace reads it.
+	UnfloatFactsWire := [Unassigned, Unlaid, Laid]
+
+	RejoinRefusalWire := [Unassigned, WorkspaceHasNoLayout]
+
+	RejoinWire := [Refused(RejoinRefusalWire), Tree]
+
+	FloatOptionsWire := [Default, Custom]
+
+	## `frame`: whether every fact behind a requested frame is known.
+	FloatAssignedWire := { options : FloatOptionsWire, frame : Bool }
+
+	FloatFactsWire := [Unassigned, Assigned(FloatAssignedWire)]
+
+	RequestedWire := [AsIs, Store]
+
+	FloatedWire := [MarkOnly, LeaveTree(RequestedWire)]
+
+	FrameHomeWire := [Unassigned, Workspace]
+
+	## `frame`: whether the window's frame is known.
+	SavedFrameQuestion := { home : FrameHomeWire, frame : Bool }
+
+	SavedFrameWire := [Save, Unsaved]
+
+	RotatedWire := [Forget, Kept]
+
+	StripScrollWire := [Reset, AtEdge]
+
 	RemovalAssignmentWire := [Known, Unknown]
 
 	MembershipRemovalWire := [FromItsTree, ScrubAll]
 
 	## One of the engine's routing questions.
-	RouteQuestion := [Forgets(CommandKindWire), Scroll(CommandKindWire), ToggleFloat(ToggleFloatQuestion), Fullscreen(FullscreenRouteQuestion), FocusFloating(FocusPlaceQuestion), Cycle(CycleRouteQuestion), Select(SelectQuestion), Resize(FocusPlaceQuestion), ModeCommand(ModePlaceWire), Placed(PlaceWire), NextInCycle(NextInCycleQuestion), Target(FocusTargetQuestion), Spill(SpillQuestion), Boundary(BoundaryQuestion), Step(StepFactsWire), Named(NamingWire), Move(MoveFactsWire), Moved(WindowMovedQuestion), FloatingFocus(FloatingFocusQuestion), Directional(DirectionalQuestion), Neighbour(NeighbourWire), Belonging(Bool)]
+	RouteQuestion := [Forgets(CommandKindWire), Scroll(CommandKindWire), ToggleFloat(ToggleFloatQuestion), Fullscreen(FullscreenRouteQuestion), FocusFloating(FocusPlaceQuestion), Cycle(CycleRouteQuestion), Select(SelectQuestion), Resize(FocusPlaceQuestion), ModeCommand(ModePlaceWire), Placed(PlaceWire), NextInCycle(NextInCycleQuestion), Target(FocusTargetQuestion), Spill(SpillQuestion), Boundary(BoundaryQuestion), Step(StepFactsWire), Named(NamingWire), Move(MoveFactsWire), Moved(WindowMovedQuestion), FloatingFocus(FloatingFocusQuestion), Directional(DirectionalQuestion), Neighbour(NeighbourWire), Belonging(Bool), GeometryClear(FocusWire), Rejoin(UnfloatFactsWire), Floated(FloatFactsWire), SavedFrame(SavedFrameQuestion), Rotated(Bool), StripScroll(Bool)]
 
 	ForgetWire := [Workspace, Keep]
 
@@ -1339,7 +1370,7 @@ Boundary := [].{
 	EventRouteChoice := [Added(AddedSpaceWire), Gate(GateWire), Focused(FocusedRouteWire), Resized(ResizedWire), AppQuit(FocusAfterQuitWire), Mark(MarkWire), Settle(SettleWire), RuleFocus(RuleFocusRouteWire), Membership(MembershipRemovalWire)]
 
 	## A routing answer.
-	RouteChoice := [Forgets(ForgetWire), Scroll(ScrollWire), ToggleFloat(ToggleFloatWire), Fullscreen(FullscreenWire), FocusFloating(FocusFloatingWire), Cycle(CycleWire), Select(SelectWire), Resize(ResizeWire), ModeCommand(ModeCommandWire), Placed(PlacedWire), NextInCycle(MaybeIndex), Target(TargetWire), Spill(SpillWire), Boundary(BoundaryWire), Step(StepWire), Named(NamedWire), Move(RoutedMoveWire), Moved(MovedWire), FloatingFocus(FloatingFocusWire), Directional(DirectionalWire), Neighbour(NeighbourRouteWire), Belonging(RecordedWire)]
+	RouteChoice := [Forgets(ForgetWire), Scroll(ScrollWire), ToggleFloat(ToggleFloatWire), Fullscreen(FullscreenWire), FocusFloating(FocusFloatingWire), Cycle(CycleWire), Select(SelectWire), Resize(ResizeWire), ModeCommand(ModeCommandWire), Placed(PlacedWire), NextInCycle(MaybeIndex), Target(TargetWire), Spill(SpillWire), Boundary(BoundaryWire), Step(StepWire), Named(NamedWire), Move(RoutedMoveWire), Moved(MovedWire), FloatingFocus(FloatingFocusWire), Directional(DirectionalWire), Neighbour(NeighbourRouteWire), Belonging(RecordedWire), GeometryClear(GeometryClearWire), Rejoin(RejoinWire), Floated(FloatedWire), SavedFrame(SavedFrameWire), Rotated(RotatedWire), StripScroll(StripScrollWire)]
 
 	# The layout engine's remaining placement choices (`rift_core::placement::choose_place`):
 	# windows and workspaces are one word each; the layout and a rule's placement and resize are

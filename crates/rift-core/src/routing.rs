@@ -553,6 +553,19 @@ pub enum RouteQuestion {
     Belonging {
         floating: bool,
     },
+    GeometryClear(Focus<()>),
+    Rejoin(UnfloatFacts<(), ()>),
+    Floated(FloatFacts<(), ()>),
+    SavedFrame {
+        home: FrameHome<()>,
+        frame: Option<()>,
+    },
+    Rotated {
+        changed: bool,
+    },
+    StripScroll {
+        edge: Option<()>,
+    },
 }
 
 /// A routing answer, as words.
@@ -580,6 +593,12 @@ pub enum RouteChoice {
     Directional(crate::focus::Directional<()>),
     Neighbour(crate::focus::NeighbourRoute<()>),
     Belonging(crate::focus::Recorded<()>),
+    GeometryClear(GeometryClear<()>),
+    Rejoin(Rejoin<(), ()>),
+    Floated(Floated<(), ()>),
+    SavedFrame(SavedFrame<(), ()>),
+    Rotated(Rotated<()>),
+    StripScroll(StripScroll<()>),
 }
 
 /// The answer to `question`, from the functions above (on words: `()` for every payload).
@@ -632,6 +651,12 @@ pub fn choose_route(question: RouteQuestion) -> RouteChoice {
         Q::Belonging { floating } => {
             RouteChoice::Belonging(crate::focus::belonging_record((), floating))
         }
+        Q::GeometryClear(focus) => RouteChoice::GeometryClear(geometry_clear(focus)),
+        Q::Rejoin(facts) => RouteChoice::Rejoin(rejoin(facts)),
+        Q::Floated(facts) => RouteChoice::Floated(floated(facts)),
+        Q::SavedFrame { home, frame } => RouteChoice::SavedFrame(saved_frame(home, frame)),
+        Q::Rotated { changed } => RouteChoice::Rotated(rotated((), changed)),
+        Q::StripScroll { edge } => RouteChoice::StripScroll(strip_scroll(edge)),
     }
 }
 
@@ -1846,6 +1871,220 @@ pub fn strip_scroll<E>(edge: Option<E>) -> StripScroll<E> {
     match edge {
         None => StripScroll::Reset,
         Some(edge) => StripScroll::AtEdge(edge),
+    }
+}
+
+/// The floating geometry the toggle clears: the focused window is the facts' own.
+pub struct GeometryClearAsk<W>(pub Focus<W>);
+
+impl<W> RouteAsk for GeometryClearAsk<W> {
+    type Answer = GeometryClear<W>;
+    type Word = GeometryClear<()>;
+
+    route_word!(GeometryClear, GeometryClear<()>);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::GeometryClear(self.0.word()) }
+
+    fn word(&self) -> Self::Word { geometry_clear(self.0.word()) }
+
+    fn answer(self) -> Self::Answer { geometry_clear(self.0) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        match (word, self.0) {
+            (GeometryClear::Nothing, _) => Ok(GeometryClear::Nothing),
+            (GeometryClear::Clear(()), Focus::Floating(w) | Focus::Tiled(w)) => {
+                Ok(GeometryClear::Clear(w))
+            }
+            (_, focus) => Err(Self(focus)),
+        }
+    }
+}
+
+impl<K, L> UnfloatFacts<K, L> {
+    pub fn word(&self) -> UnfloatFacts<(), ()> {
+        match self {
+            UnfloatFacts::Unassigned => UnfloatFacts::Unassigned,
+            UnfloatFacts::Unlaid => UnfloatFacts::Unlaid,
+            UnfloatFacts::Laid { .. } => UnfloatFacts::Laid { workspace: (), layout: () },
+        }
+    }
+}
+
+/// What unfloating does: the workspace and layout are the facts' own.
+pub struct RejoinAsk<K, L>(pub UnfloatFacts<K, L>);
+
+impl<K, L> RouteAsk for RejoinAsk<K, L> {
+    type Answer = Rejoin<K, L>;
+    type Word = Rejoin<(), ()>;
+
+    route_word!(Rejoin, Rejoin<(), ()>);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::Rejoin(self.0.word()) }
+
+    fn word(&self) -> Self::Word { rejoin(self.0.word()) }
+
+    fn answer(self) -> Self::Answer { rejoin(self.0) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        match (word, self.0) {
+            (Rejoin::Refused(why), _) => Ok(Rejoin::Refused(why)),
+            (Rejoin::Tree { .. }, UnfloatFacts::Laid { workspace, layout }) => {
+                Ok(Rejoin::Tree { workspace, layout })
+            }
+            (_, facts) => Err(Self(facts)),
+        }
+    }
+}
+
+impl<K, F> FloatFacts<K, F> {
+    pub fn word(&self) -> FloatFacts<(), ()> {
+        match self {
+            FloatFacts::Unassigned => FloatFacts::Unassigned,
+            FloatFacts::Assigned { options, frame, .. } => FloatFacts::Assigned {
+                workspace: (),
+                options: *options,
+                frame: frame.as_ref().map(|_| ()),
+            },
+        }
+    }
+}
+
+/// What floating does: the workspace and the requested frame's facts are the facts' own.
+pub struct FloatedAsk<K, F>(pub FloatFacts<K, F>);
+
+impl<K, F> RouteAsk for FloatedAsk<K, F> {
+    type Answer = Floated<K, F>;
+    type Word = Floated<(), ()>;
+
+    route_word!(Floated, Floated<(), ()>);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::Floated(self.0.word()) }
+
+    fn word(&self) -> Self::Word { floated(self.0.word()) }
+
+    fn answer(self) -> Self::Answer { floated(self.0) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        match (word, self.0) {
+            (Floated::MarkOnly, _) => Ok(Floated::MarkOnly),
+            (
+                Floated::LeaveTree { frame: Requested::AsIs, .. },
+                FloatFacts::Assigned { workspace, .. },
+            ) => Ok(Floated::LeaveTree {
+                workspace,
+                frame: Requested::AsIs,
+            }),
+            (
+                Floated::LeaveTree {
+                    frame: Requested::Store(()), ..
+                },
+                FloatFacts::Assigned {
+                    workspace, frame: Some(frame), ..
+                },
+            ) => Ok(Floated::LeaveTree {
+                workspace,
+                frame: Requested::Store(frame),
+            }),
+            (_, facts) => Err(Self(facts)),
+        }
+    }
+}
+
+/// Whether entering floating fullscreen saves the frame: the workspace and frame are the facts'
+/// own.
+pub struct SavedFrameAsk<K, F> {
+    pub home: FrameHome<K>,
+    pub frame: Option<F>,
+}
+
+impl<K, F> SavedFrameAsk<K, F> {
+    fn home_word(&self) -> FrameHome<()> {
+        match self.home {
+            FrameHome::Unassigned => FrameHome::Unassigned,
+            FrameHome::Workspace(_) => FrameHome::Workspace(()),
+        }
+    }
+}
+
+impl<K, F> RouteAsk for SavedFrameAsk<K, F> {
+    type Answer = SavedFrame<K, F>;
+    type Word = SavedFrame<(), ()>;
+
+    route_word!(SavedFrame, SavedFrame<(), ()>);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::SavedFrame {
+            home: self.home_word(),
+            frame: self.frame.as_ref().map(|_| ()),
+        }
+    }
+
+    fn word(&self) -> Self::Word { saved_frame(self.home_word(), self.frame.as_ref().map(|_| ())) }
+
+    fn answer(self) -> Self::Answer { saved_frame(self.home, self.frame) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        match (word, self.home, self.frame) {
+            (SavedFrame::Unsaved, ..) => Ok(SavedFrame::Unsaved),
+            (SavedFrame::Save { .. }, FrameHome::Workspace(workspace), Some(frame)) => {
+                Ok(SavedFrame::Save { workspace, frame })
+            }
+            (_, home, frame) => Err(Self { home, frame }),
+        }
+    }
+}
+
+/// Whether a rotation forgets the native snapshot: the workspace is the facts' own.
+pub struct RotatedAsk<K> {
+    pub workspace: K,
+    pub changed: bool,
+}
+
+impl<K> RouteAsk for RotatedAsk<K> {
+    type Answer = Rotated<K>;
+    type Word = Rotated<()>;
+
+    route_word!(Rotated, Rotated<()>);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::Rotated { changed: self.changed } }
+
+    fn word(&self) -> Self::Word { rotated((), self.changed) }
+
+    fn answer(self) -> Self::Answer { rotated(self.workspace, self.changed) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        Ok(match word {
+            Rotated::Forget(()) => Rotated::Forget(self.workspace),
+            Rotated::Kept => Rotated::Kept,
+        })
+    }
+}
+
+/// What a strip scroll does with the run: the edge is the facts' own.
+pub struct StripScrollAsk<E>(pub Option<E>);
+
+impl<E> RouteAsk for StripScrollAsk<E> {
+    type Answer = StripScroll<E>;
+    type Word = StripScroll<()>;
+
+    route_word!(StripScroll, StripScroll<()>);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::StripScroll {
+            edge: self.0.as_ref().map(|_| ()),
+        }
+    }
+
+    fn word(&self) -> Self::Word { strip_scroll(self.0.as_ref().map(|_| ())) }
+
+    fn answer(self) -> Self::Answer { strip_scroll(self.0) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        match (word, self.0) {
+            (StripScroll::Reset, _) => Ok(StripScroll::Reset),
+            (StripScroll::AtEdge(()), Some(edge)) => Ok(StripScroll::AtEdge(edge)),
+            (_, edge) => Err(Self(edge)),
+        }
     }
 }
 

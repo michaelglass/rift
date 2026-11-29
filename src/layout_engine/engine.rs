@@ -3379,7 +3379,7 @@ impl LayoutEngine {
                 };
                 let backwards = matches!(command, LayoutCommand::RotateMasterStackPrev);
                 let changed = system.rotate_master_stack(layout, backwards);
-                match rift_core::routing::rotated(workspace, changed) {
+                match Self::routing(rift_core::routing::RotatedAsk { workspace, changed }) {
                     rift_core::routing::Rotated::Forget(workspace) => {
                         self.forget_native_layout_for_workspace(workspace);
                     }
@@ -3449,7 +3449,7 @@ impl LayoutEngine {
             FloatFacts, FloatOptions, Floated, GeometryClear, HomeMode, Rejoin, Requested,
             ToggleFloat, UnfloatFacts,
         };
-        match rift_core::routing::geometry_clear(focus) {
+        match Self::routing(rift_core::routing::GeometryClearAsk(focus)) {
             GeometryClear::Clear(window) => window_store.clear_floating_display_geometry(window),
             GeometryClear::Nothing => {}
         }
@@ -3481,7 +3481,7 @@ impl LayoutEngine {
                         Some(layout) => UnfloatFacts::Laid { workspace, layout },
                     },
                 };
-                match rift_core::routing::rejoin(facts) {
+                match Self::routing(rift_core::routing::RejoinAsk(facts)) {
                     Rejoin::Refused(reason) => {
                         debug!(?reason, ?wid, "unfloat refused");
                         return EventResponse::default();
@@ -3530,7 +3530,7 @@ impl LayoutEngine {
                         }
                     }
                 };
-                match rift_core::routing::floated(facts) {
+                match Self::routing(rift_core::routing::FloatedAsk(facts)) {
                     Floated::MarkOnly => {
                         debug!("Window {:?} is in no workspace; no tiling tree to leave", wid);
                     }
@@ -3609,7 +3609,7 @@ impl LayoutEngine {
                             None => rift_core::routing::FrameHome::Unassigned,
                         };
                         let frame = window_store.window(wid).map(|w| w.frame_monotonic());
-                        match rift_core::routing::saved_frame(home, frame) {
+                        match Self::routing(rift_core::routing::SavedFrameAsk { home, frame }) {
                             SavedFrame::Save { workspace, frame } => {
                                 self.floats.store(workspace, wid, frame);
                             }
@@ -3692,7 +3692,9 @@ impl LayoutEngine {
             return EventResponse::default();
         };
         let mut response = EventResponse::default();
-        match rift_core::routing::strip_scroll(system.scroll_by_delta(layout, delta)) {
+        match Self::routing(rift_core::routing::StripScrollAsk(
+            system.scroll_by_delta(layout, delta),
+        )) {
             StripScroll::Reset => self.scroll_boundary = None,
             StripScroll::AtEdge((direction, excess)) => {
                 let key = (workspace, layout, direction);

@@ -125,7 +125,7 @@ impl Rng {
     }
 
     fn question(&mut self) -> Q {
-        match self.below(22) {
+        match self.below(28) {
             0 => Q::Forgets(KINDS[self.below(39) as usize]),
             1 => Q::Scroll(KINDS[self.below(39) as usize]),
             2 => {
@@ -248,6 +248,37 @@ impl Rng {
                 _ => rift_core::focus::Neighbour::Layout(()),
             }),
             21 => Q::Belonging { floating: self.coin() },
+            22 => Q::GeometryClear(self.focus()),
+            23 => Q::Rejoin(match self.below(3) {
+                0 => rift_core::routing::UnfloatFacts::Unassigned,
+                1 => rift_core::routing::UnfloatFacts::Unlaid,
+                _ => rift_core::routing::UnfloatFacts::Laid { workspace: (), layout: () },
+            }),
+            24 => Q::Floated(if self.below(3) == 0 {
+                rift_core::routing::FloatFacts::Unassigned
+            } else {
+                rift_core::routing::FloatFacts::Assigned {
+                    workspace: (),
+                    options: if self.coin() {
+                        rift_core::routing::FloatOptions::Custom
+                    } else {
+                        rift_core::routing::FloatOptions::Default
+                    },
+                    frame: self.coin().then_some(()),
+                }
+            }),
+            25 => Q::SavedFrame {
+                home: if self.coin() {
+                    rift_core::routing::FrameHome::Workspace(())
+                } else {
+                    rift_core::routing::FrameHome::Unassigned
+                },
+                frame: self.coin().then_some(()),
+            },
+            26 => Q::Rotated { changed: self.coin() },
+            27 => Q::StripScroll {
+                edge: self.coin().then_some(()),
+            },
             _ => Q::Boundary {
                 run: self.coin().then(|| self.below(400) as f64 / 400.0),
                 excess: self.below(400) as f64 / 400.0,
@@ -284,6 +315,12 @@ fn the_roc_core_routes_the_engines_commands_as_the_rust_core_does() {
         "Directional",
         "Neighbour",
         "Belonging",
+        "GeometryClear",
+        "Rejoin",
+        "Floated",
+        "SavedFrame",
+        "Rotated",
+        "StripScroll",
         "Forgets",
         "Scroll",
         "ToggleFloat",

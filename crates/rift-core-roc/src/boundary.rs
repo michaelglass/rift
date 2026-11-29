@@ -5159,6 +5159,74 @@ pub(crate) fn engine_route_question(
             BoundaryRouteQuestionPayload.belonging(floating),
             Tag::Belonging
         ),
+        Q::GeometryClear(focus) => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.geometry_clear(focus_wire(focus)),
+            Tag::GeometryClear
+        ),
+        Q::Rejoin(facts) => {
+            use rift_core::routing::UnfloatFacts;
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.rejoin(match facts {
+                    UnfloatFacts::Unassigned => abi::BoundaryUnfloatFactsWire::Unassigned,
+                    UnfloatFacts::Unlaid => abi::BoundaryUnfloatFactsWire::Unlaid,
+                    UnfloatFacts::Laid { .. } => abi::BoundaryUnfloatFactsWire::Laid,
+                }),
+                Tag::Rejoin
+            )
+        }
+        Q::Floated(facts) => {
+            use abi::BoundaryFloatFactsWireTag as K;
+            use rift_core::routing::{FloatFacts, FloatOptions};
+            let facts = match facts {
+                FloatFacts::Unassigned => union!(
+                    BoundaryFloatFactsWire,
+                    BoundaryFloatFactsWirePayload.unassigned,
+                    K::Unassigned
+                ),
+                FloatFacts::Assigned { options, frame, .. } => union!(
+                    BoundaryFloatFactsWire,
+                    BoundaryFloatFactsWirePayload.assigned(abi::BoundaryFloatAssignedWire {
+                        options: match options {
+                            FloatOptions::Default => abi::BoundaryFloatOptionsWire::Default,
+                            FloatOptions::Custom => abi::BoundaryFloatOptionsWire::Custom,
+                        },
+                        frame: frame.is_some(),
+                    }),
+                    K::Assigned
+                ),
+            };
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.floated(facts),
+                Tag::Floated
+            )
+        }
+        Q::SavedFrame { home, frame } => {
+            use rift_core::routing::FrameHome;
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.saved_frame(abi::BoundarySavedFrameQuestion {
+                    home: match home {
+                        FrameHome::Unassigned => abi::BoundaryFrameHomeWire::Unassigned,
+                        FrameHome::Workspace(()) => abi::BoundaryFrameHomeWire::Workspace,
+                    },
+                    frame: frame.is_some(),
+                }),
+                Tag::SavedFrame
+            )
+        }
+        Q::Rotated { changed } => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.rotated(changed),
+            Tag::Rotated
+        ),
+        Q::StripScroll { edge } => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.strip_scroll(edge.is_some()),
+            Tag::StripScroll
+        ),
     }
 }
 
@@ -5444,6 +5512,65 @@ pub(crate) fn engine_route_choice(
                 C::Belonging(match *choice.borrow_payload_belonging_unchecked() {
                     abi::BoundaryRecordedWire::Floating => Recorded::Floating(()),
                     abi::BoundaryRecordedWire::Tiled => Recorded::Tiled(()),
+                })
+            }
+            Tag::GeometryClear => {
+                use rift_core::routing::GeometryClear;
+                C::GeometryClear(match *choice.borrow_payload_geometry_clear_unchecked() {
+                    abi::BoundaryGeometryClearWire::Clear => GeometryClear::Clear(()),
+                    abi::BoundaryGeometryClearWire::Nothing => GeometryClear::Nothing,
+                })
+            }
+            Tag::Rejoin => {
+                use rift_core::routing::{Rejoin, RejoinRefusal};
+                let w = *choice.borrow_payload_rejoin_unchecked();
+                C::Rejoin(match w.tag {
+                    abi::BoundaryRejoinWireTag::Tree => Rejoin::Tree { workspace: (), layout: () },
+                    abi::BoundaryRejoinWireTag::Refused => {
+                        Rejoin::Refused(match *w.borrow_payload_refused_unchecked() {
+                            abi::BoundaryRejoinRefusalWire::Unassigned => RejoinRefusal::Unassigned,
+                            abi::BoundaryRejoinRefusalWire::WorkspaceHasNoLayout => {
+                                RejoinRefusal::WorkspaceHasNoLayout
+                            }
+                        })
+                    }
+                })
+            }
+            Tag::Floated => {
+                use rift_core::routing::{Floated, Requested};
+                let w = *choice.borrow_payload_floated_unchecked();
+                C::Floated(match w.tag {
+                    abi::BoundaryFloatedWireTag::MarkOnly => Floated::MarkOnly,
+                    abi::BoundaryFloatedWireTag::LeaveTree => Floated::LeaveTree {
+                        workspace: (),
+                        frame: match *w.borrow_payload_leave_tree_unchecked() {
+                            abi::BoundaryRequestedWire::AsIs => Requested::AsIs,
+                            abi::BoundaryRequestedWire::Store => Requested::Store(()),
+                        },
+                    },
+                })
+            }
+            Tag::SavedFrame => {
+                use rift_core::routing::SavedFrame;
+                C::SavedFrame(match *choice.borrow_payload_saved_frame_unchecked() {
+                    abi::BoundarySavedFrameWire::Save => {
+                        SavedFrame::Save { workspace: (), frame: () }
+                    }
+                    abi::BoundarySavedFrameWire::Unsaved => SavedFrame::Unsaved,
+                })
+            }
+            Tag::Rotated => {
+                use rift_core::routing::Rotated;
+                C::Rotated(match *choice.borrow_payload_rotated_unchecked() {
+                    abi::BoundaryRotatedWire::Forget => Rotated::Forget(()),
+                    abi::BoundaryRotatedWire::Kept => Rotated::Kept,
+                })
+            }
+            Tag::StripScroll => {
+                use rift_core::routing::StripScroll;
+                C::StripScroll(match *choice.borrow_payload_strip_scroll_unchecked() {
+                    abi::BoundaryStripScrollWire::Reset => StripScroll::Reset,
+                    abi::BoundaryStripScrollWire::AtEdge => StripScroll::AtEdge(()),
                 })
             }
         }

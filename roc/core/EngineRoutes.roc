@@ -127,6 +127,33 @@ EngineRoutes := [].{
 					Layout => Neighbour(Enter)
 				}
 			Belonging(floating) => if floating Belonging(Floating) else Belonging(Tiled)
+			GeometryClear(focus) =>
+				match focus {
+					Unfocused => GeometryClear(Nothing)
+					_ => GeometryClear(Clear)
+				}
+			Rejoin(facts) =>
+				match facts {
+					Unassigned => Rejoin(Refused(Unassigned))
+					Unlaid => Rejoin(Refused(WorkspaceHasNoLayout))
+					Laid => Rejoin(Tree)
+				}
+			Floated(facts) =>
+				match facts {
+					Unassigned => Floated(MarkOnly)
+					Assigned(assigned) =>
+						match assigned.options {
+							Custom => if assigned.frame Floated(LeaveTree(Store)) else Floated(LeaveTree(AsIs))
+							Default => Floated(LeaveTree(AsIs))
+						}
+				}
+			SavedFrame(q) =>
+				match q.home {
+					Workspace => if q.frame SavedFrame(Save) else SavedFrame(Unsaved)
+					Unassigned => SavedFrame(Unsaved)
+				}
+			Rotated(changed) => if changed Rotated(Forget) else Rotated(Kept)
+			StripScroll(at_edge) => if at_edge StripScroll(AtEdge) else StripScroll(Reset)
 			Moved(q) =>
 				match q.follow {
 					Follow => Moved(Followed({ across: q.across, placeable: q.placeable }))
