@@ -2021,6 +2021,13 @@ itself; now a literal).
 - **Upstream suggestion (the lead's ruling):** the resize step (±0.05, `ResizeWindowBy`
   horizontal) as a setting; in the fork it becomes a named core constant (C3).
 
+**C1b (2026-11-29): workspace layout rules parsed once.** `rift_core::rules::WorkspaceRule {
+workspace, layout: Layout::{Unset, Set}, display: Display::{Unset, Prefer(Preferences)} }`;
+`Preferences` is never empty (`Display::parse`: an empty list is `Unset`, the fix just before).
+The store keeps the parsed rules beside its settings (`parse_rules`, where it takes them); every
+reader (matching rules, layout mode, `rule_displays`, the global pins, the fixed check, the
+reactor's re-homing) reads them. Plants 3/3.
+
 ### Follow-ups (named, not scheduled)
 
 - **Checked 2026-11-29, not a bug: `is_window_in_active_workspace(space, wid)` is true for a
@@ -2058,7 +2065,7 @@ itself; now a literal).
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: config C1b (workspace layout rules and per-display overrides, typed), then C2.
+- Next: config C1c (per-display width and gap overrides resolved into typed lookups at load), then C2.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

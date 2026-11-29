@@ -9,8 +9,8 @@ use crate::common::collections::{HashMap, HashSet};
 #[cfg(test)]
 use crate::common::config::AppWorkspaceRule;
 use crate::common::config::{
-    LayoutMode, LayoutSettings, MAX_WORKSPACES, VirtualWorkspaceSettings, WorkspaceLayoutRule,
-    WorkspaceMode, WorkspaceSelector,
+    LayoutMode, LayoutSettings, MAX_WORKSPACES, VirtualWorkspaceSettings, WorkspaceMode,
+    WorkspaceSelector,
 };
 use crate::common::log::trace_misc;
 use crate::layout_engine::systems::{self, LayoutSystemKind, WindowQuery};
@@ -789,7 +789,28 @@ pub struct WorkspaceStore {
     /// Last accepted physical topology also scopes configuration during restore.
     single_display: bool,
     pub(crate) settings: VirtualWorkspaceSettings,
+    /// The settings' workspace layout rules, parsed once where the store takes the settings.
+    rules: Vec<WorkspaceRule>,
     pub layout_settings: LayoutSettings,
+}
+
+/// A workspace layout rule as the store reads it.
+pub(crate) type WorkspaceRule = rift_core::rules::WorkspaceRule<WorkspaceSelector, LayoutMode>;
+
+/// The settings' workspace layout rules, parsed: `display = []` names no display, every reader
+/// alike (see [`rift_core::rules::Display::parse`]).
+fn parse_rules(config: &VirtualWorkspaceSettings) -> Vec<WorkspaceRule> {
+    use rift_core::rules::{Display, Layout};
+    (config.workspace_rules.iter())
+        .map(|rule| WorkspaceRule {
+            workspace: rule.workspace.clone(),
+            layout: match rule.layout {
+                Some(layout) => Layout::Set(layout),
+                None => Layout::Unset,
+            },
+            display: Display::parse(rule.display.clone()),
+        })
+        .collect()
 }
 
 /// A Space's workspaces as a query sees them.
@@ -1221,21 +1242,11 @@ impl SavedWorkspaces {
             workspaces,
             single_display: self.single_display,
             settings: VirtualWorkspaceSettings::default(),
+            rules: Vec::new(),
             layout_settings: LayoutSettings::default(),
         };
         Ok((LoadedWorkspaces { store, topology }, members))
     }
-}
-
-/// The settings as the store reads them, parsed once where it takes them: a workspace rule's
-/// `display = []` names no display (the schema's "ordered display preferences", the validation's
-/// "must contain" ones), so every reader sees it as unset, as the ignored-display warning did.
-fn parsed_settings(config: &VirtualWorkspaceSettings) -> VirtualWorkspaceSettings {
-    let mut settings = config.clone();
-    for rule in &mut settings.workspace_rules {
-        rule.display = rule.display.take().filter(|display| !display.is_empty());
-    }
-    settings
 }
 
 /// A rule's `display` only applies in global mode; say so rather than ignore it silently.
@@ -1637,7 +1648,7 @@ impl<'a> Workspaces<'a> {
                     || workspace.home.space().is_some_and(|home| home != on)
                     || self
                         .matching_rules(index, &workspace.name)
-                        .any(|rule| rule.display.is_some());
+                        .any(|rule| rule.display.preferences().is_some());
                 Some(fixed.then_some(owner))
             })
             .collect();
@@ -1779,7 +1790,7 @@ impl<'a> Workspaces<'a> {
         self,
     ) -> impl Iterator<Item = (VirtualWorkspaceId, &'a [String])> + use<'a> {
         let order = if self.effective_mode() == WorkspaceMode::Global
-            && self.settings.workspace_rules.iter().any(|rule| rule.display.is_some())
+            && self.rules.iter().any(|rule| rule.display.preferences().is_some())
         {
             self.core().catalog()
         } else {
@@ -1790,7 +1801,7 @@ impl<'a> Workspaces<'a> {
             let index = self.workspace_index(on, id)?;
             let display = store
                 .matching_rules(index, &store[id].name)
-                .find_map(|rule| rule.display.as_deref())?;
+                .find_map(|rule| rule.display.preferences())?;
             Some((id, display))
         })
     }
@@ -2261,7 +2272,8 @@ impl WorkspaceStore {
         Self {
             workspaces: Catalog::default(),
             single_display: false,
-            settings: parsed_settings(config),
+            settings: config.clone(),
+            rules: parse_rules(config),
             layout_settings: layout_settings.clone(),
         }
     }
@@ -2274,7 +2286,8 @@ impl WorkspaceStore {
         plan: WorkspaceSettingsPlan,
     ) {
         warn_on_ignored_display_rules(config);
-        self.settings = parsed_settings(config);
+        self.settings = config.clone();
+        self.rules = parse_rules(config);
         self.layout_settings = layout_settings.clone();
         for (id, name) in plan.names {
             self[id].name = name;
@@ -2373,7 +2386,7 @@ impl WorkspaceStore {
                     let name = self.settings.workspace_name(index);
                     let space = self
                         .matching_rules(index, &name)
-                        .find_map(|rule| rule.display.as_deref())
+                        .find_map(|rule| rule.display.preferences())
                         .and_then(&rule_space)?;
                     spaces.iter().position(|candidate| *candidate == space)
                 })
@@ -2450,9 +2463,8 @@ impl WorkspaceStore {
         &'a self,
         index: usize,
         name: &'a str,
-    ) -> impl Iterator<Item = &'a WorkspaceLayoutRule> {
-        self.settings
-            .workspace_rules
+    ) -> impl Iterator<Item = &'a WorkspaceRule> {
+        self.rules
             .iter()
             .rev()
             .filter(move |rule| selector_matches(&rule.workspace, index, name))
@@ -2460,7 +2472,7 @@ impl WorkspaceStore {
 
     pub(crate) fn resolve_layout_mode_for_workspace(&self, index: usize, name: &str) -> LayoutMode {
         self.matching_rules(index, name)
-            .find_map(|rule| rule.layout)
+            .find_map(|rule| rule.layout.set())
             .unwrap_or(self.layout_settings.mode)
     }
 
@@ -3002,6 +3014,7 @@ mod tests {
     use slotmap::SlotMap;
 
     use super::*;
+    use crate::common::config::WorkspaceLayoutRule;
 
     /// `saved`, a saved store, loaded and checked as a file's is.
     fn load_store(saved: &str) -> LoadedWorkspaces {

@@ -127,6 +127,69 @@ impl<S, P, Z> Action<S, P, Z> {
     }
 }
 
+/// A workspace layout rule, parsed once from the configuration: the layout and the display a
+/// workspace (selector `S`) takes, each a named choice. Generic over the layout mode `L`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceRule<S, L> {
+    pub workspace: S,
+    pub layout: Layout<L>,
+    pub display: Display,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layout<L> {
+    Unset,
+    Set(L),
+}
+
+impl<L: Copy> Layout<L> {
+    /// The layout a rule sets, for finding the last matching rule that sets one.
+    pub fn set(&self) -> Option<L> {
+        match self {
+            Layout::Set(layout) => Some(*layout),
+            Layout::Unset => None,
+        }
+    }
+}
+
+/// A rule's display preference (Global mode only).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Display {
+    /// None named (an empty list names none: it is ordered preferences, and holds some or none).
+    Unset,
+    Prefer(Preferences),
+}
+
+impl Display {
+    /// A configured list: empty is no preference.
+    pub fn parse(list: Option<Vec<String>>) -> Self {
+        match list.and_then(Preferences::new) {
+            Some(preferences) => Display::Prefer(preferences),
+            None => Display::Unset,
+        }
+    }
+
+    /// The preferences a rule names, for finding the last matching rule that names some.
+    pub fn preferences(&self) -> Option<&[String]> {
+        match self {
+            Display::Prefer(preferences) => Some(preferences.as_slice()),
+            Display::Unset => None,
+        }
+    }
+}
+
+/// Display preferences, in order, never empty (UUIDs, names, or builtin/left/right/top/bottom).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preferences(Vec<String>);
+
+impl Preferences {
+    pub fn new(list: Vec<String>) -> Option<Self> {
+        (!list.is_empty()).then_some(Preferences(list))
+    }
+
+    pub fn as_slice(&self) -> &[String] { &self.0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,5 +229,15 @@ mod tests {
                 min_size: MinSize::Ignore,
             })
         );
+    }
+
+    #[test]
+    fn an_empty_display_list_is_no_preference_and_a_set_layout_reads_back() {
+        assert_eq!(Display::parse(None), Display::Unset);
+        assert_eq!(Display::parse(Some(vec![])), Display::Unset);
+        let named = Display::parse(Some(vec!["right".into()]));
+        assert_eq!(named.preferences(), Some(&["right".to_string()][..]));
+        assert_eq!(Layout::Set(3u8).set(), Some(3));
+        assert_eq!(Layout::<u8>::Unset.set(), None);
     }
 }

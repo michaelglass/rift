@@ -7842,7 +7842,7 @@ fn plan_workspace_placements(
                 let ruled = engine
                     .workspaces()
                     .matching_rules(index, &workspace.name)
-                    .find_map(|rule| rule.display.as_deref())
+                    .find_map(|rule| rule.display.preferences())
                     .filter(|_| {
                         workspace.rule_standing == RuleStanding::Followed && screens.len() > 1
                     })
