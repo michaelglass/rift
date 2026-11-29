@@ -1789,16 +1789,16 @@ lines of the code that chooses (verified against the source):
 | `handle_event_inner` WindowObserved | relocation is tried only from a known source to another workspace (before `settle`) | 11 | missed, E1 (events) |
 | `handle_event_inner` WindowObserved | the kept selection is restored only if the layout still holds it | 14 | missed, E1 (events) |
 | `handle_event_inner` AppClosed | each workspace's last focus is cleared when it is the quitting app's | 3 | missed, E1 (events) |
-| `handle_command` | the focused window's floating display geometry is cleared before the floating toggle routes, refused or not | 3 | missed, E1 (routing) |
-| `handle_command` Unfloat | target workspace: the window's, else the active one; neither returns early with the window still floating; re-tiled only with a layout; no command Space unfloats without re-tiling | 26 | missed, E1 (routing/placement) |
-| `handle_command` Float | the tree is left only if the window is assigned (the requested-frame maths is config/Geometry) | 5 | missed, E1 (routing) |
-| `handle_command` Fullscreen Enter | the saved frame goes to the window's workspace, else the active one, only with a Space and a frame | 16 | missed, E1 (routing/placement) |
-| `handle_command` RotateMasterStack | forgets the native layout only if the rotation changed something (other commands forget up front) | 3 | missed, E1 (routing) |
-| `handle_command` ScrollStrip | no excess from the system resets the scroll run, outside `boundary` | 4 | missed, E1 (routing) |
+| `handle_command` | the focused window's floating display geometry is cleared before the floating toggle routes, refused or not | 3 | core in E1j-1, Roc in E1j-2 |
+| `handle_command` Unfloat | target workspace: the window's, else the active one; neither returns early with the window still floating; re-tiled only with a layout; no command Space unfloats without re-tiling | 26 | core in E1j-1, Roc in E1j-2 |
+| `handle_command` Float | the tree is left only if the window is assigned (the requested-frame maths is config/Geometry) | 5 | core in E1j-1, Roc in E1j-2 |
+| `handle_command` Fullscreen Enter | the saved frame goes to the window's workspace, else the active one, only with a Space and a frame | 16 | core in E1j-1, Roc in E1j-2 |
+| `handle_command` RotateMasterStack | forgets the native layout only if the rotation changed something (other commands forget up front) | 3 | core in E1j-1, Roc in E1j-2 |
+| `handle_command` ScrollStrip | no excess from the system resets the scroll run, outside `boundary` | 4 | core in E1j-1, Roc in E1j-2 |
 | `handle_virtual_workspace_command` MoveWindowToWorkspace | the selector names "next"/"prev" string-matched into step directions | 25 | missed, E1 (workspaces), or parse at the boundary |
 | `handle_virtual_workspace_command` SetWorkspaceLayout | windows raised and focus kept only if the workspace is shown | 20 | missed, E1 (modes/workspaces) |
 | `switch_workspace_layout_mode` | a temporarily unavailable window rejoins as non-participating (not in the plan); a dead `get_mut` refusal after the core said Switch | 6 | missed, E1 (modes) |
-| `relocate_window_to_workspace` | floating focus cleared unless the move was directional (belongs in `Relocation::Move`'s afterwards) | 3 | missed, E1 (placement) |
+| `relocate_window_to_workspace` | floating focus cleared unless the move was directional (belongs in `Relocation::Move`'s afterwards) | 3 | core in E1j-1, Roc in E1j-2 |
 | `activate_workspace`, `navigate_to_workspace` | an activation the store reports unchanged gives an empty response (the choice sits inside `WorkspaceStore`) | 6 | missed, E1 (workspaces) |
 | `WorkspaceStore::ensure_space_initialized` (model) | which workspace a Space first shows: its first, a Global repair, or the default set with `default_workspace` selected | 25 | missed, E1 (workspaces; E1b's table promised it) |
 
@@ -1832,7 +1832,7 @@ change flag, `is_window_floating`. Also noted: `observed_size` turns an absent m
 | `expect("a snapshot it named")`, `unwrap()` (AppClosed, no message) | `edit_native_snapshots`, `handle_event_inner` | 2 | the `unwrap` **gone** in E1i-1 (the snapshots are updated in the pass that finds them); `edit_native_snapshots`' `expect` stays a follow-up |
 | `expect("a snapshot's system keeps one")` | `NativeSnapshot::updated` | 1 | permanent: a system restored from a snapshot snapshots again |
 | `expect("a laid-out workspace has a size")` | `restore_native_layout` | 1 | **gone**: unreachable (the layout state holds layout and size in one variant; only a laid-out workspace is restored into), now unrepresentable: `Current::Laid { candidates, at }` carries the size and the restore's `Plan` hands it back |
-| `unreachable!("routed above")`, three inner `unreachable!()` (resize, master, strip arms) | `handle_command` | 4 | follow-up (new): the arms could match their own variants once, leaving nothing to fall through |
+| `unreachable!("routed above")`, three inner `unreachable!()` (resize, master, strip arms) | `handle_command` | 4 | **gone** in E1j-1: each command is matched once, its parameter parsed in its own arm |
 | `unreachable!` in `apply_focus_response`, `finish_native_reconcile` | | 2 | **gone** in E1i-1: `belonging_record`'s answer is only floating or tiled; the batch end reads `waited()` (the `unreachable!` could fire under `roc-core`) |
 | `debug_assert!("a layout holds no floating window")` | `switch_workspace_layout_mode` | 1 | permanent: the invariant the floating toggle's fix established, checked in tests and the fuzzer |
 
@@ -1880,6 +1880,25 @@ by move).
 - Plants 10/10: five Roc decisions, the wire, a fill, three on the twin's restore (two first did
   not compile and were rewritten).
 
+**E1j-1 (2026-11-29): the command bodies' choices are core functions** (the audit's missed
+`handle_command` rows and relocate's focus clear).
+- `rift_core::routing`: `geometry_clear(Focus)` → `GeometryClear::{Clear, Nothing}`;
+  `rejoin(FloatHome<(K, Option<L>)>)` → `Rejoin::{Nothing, Unmark, Tree}`;
+  `floated(FloatFacts::{Unassigned, Assigned { workspace, options, frame }})` →
+  `Floated::{MarkOnly, LeaveTree { workspace, frame: Requested::{AsIs, Store} }}`;
+  `saved_frame(FloatHome<K>, Option<F>)` → `SavedFrame::{Save, Unsaved}`; `rotated` →
+  `Rotated::{Forget, Kept}`; `strip_scroll` → `StripScroll::{Reset, AtEdge}`. `FloatHome::{NoSpace,
+  NoWorkspace, Workspace}` is the floating window's workspace as the command's Space reads it
+  (its own there, else the active one), shared by Unfloat and Fullscreen Enter.
+- `rift_core::placement`: `Projection::float_focus` → `FloatFocusAfter::{Clear, Keep}`; it
+  follows the projection the Roc core already decides, so it needs no wire of its own.
+- `handle_command` matches each command once. The floating toggle, fullscreen and stack-tab moves
+  are methods (`toggle_float`, `toggle_fullscreen`, `move_stack_tab`); resize, master and strip
+  arms match their own variants (`resize`, `master`, `strip`, `scroll_strip`). Its four
+  `unreachable!`s are gone.
+- Plants 10/10; two first survived (the toggle's geometry clear, the in-strip reset), now
+  pinned by engine tests.
+
 ### Follow-ups (named, not scheduled)
 
 - **The listing's Space as a type, not a convention.** Several engine paths
@@ -1899,7 +1918,7 @@ by move).
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1j, the command bodies (Unfloat, Float's gate, Fullscreen Enter, the geometry clear, Rotate's forget, ScrollStrip's reset, relocate's focus clear) and handle_command's `unreachable!`s.
+- Next: E1j-2, the command bodies decided in Roc.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

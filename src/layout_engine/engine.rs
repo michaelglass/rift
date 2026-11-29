@@ -3040,207 +3040,45 @@ impl LayoutEngine {
                 debug!("No active workspace for space {:?}", space);
             }
         }
-        if let LayoutCommand::MoveStackTab { window, target } = command {
-            // The stack line belongs to whichever display it was dragged on, not the
-            // command space, so find the layout that holds the window.
-            let window = crate::actor::app::WindowId::new(window.pid, window.idx);
-            let target = crate::actor::app::WindowId::new(target.pid, target.idx);
-            self.forget_native_layout_for_window(window_store.read(), window);
-            let changed = visible_spaces.iter().any(|&space| {
-                self.workspaces
-                    .reading(window_store.read())
-                    .active_layout_for_space(space)
-                    .is_some_and(|(ws_id, layout)| {
-                        let system = &mut self.workspaces[ws_id].layout_system;
-                        system.contains_window(layout, window)
-                            && system
-                                .edit(layout, LayoutEdit::ReorderTab { window, target })
-                                .changed()
-                    })
-            });
-            return EventResponse {
-                changed,
-                ..EventResponse::default()
-            };
-        }
         let focus = self.focus_fact();
         let is_floating = matches!(focus, rift_core::routing::Focus::Floating(_));
         debug!(focused = ?self.floats.focused(), last_floating_focus = ?self.floats.last_focus(), ?is_floating);
 
-        let floating_options = match &command {
-            LayoutCommand::ToggleWindowFloating => Some(ToggleWindowFloatingOptions::default()),
-            LayoutCommand::ToggleWindowFloatingWithOptions(options) => Some(*options),
-            _ => None,
-        };
-        if let Some(options) = floating_options {
-            if let Some(window) = self.floats.focused() {
-                window_store.clear_floating_display_geometry(window);
-            }
-            use rift_core::routing::{SpaceMode, ToggleFloat};
-            let mode = if space.is_some_and(|space| {
-                self.active_layout_mode_at(window_store.read(), space) == LayoutMode::Floating
-            }) {
-                SpaceMode::Floating
-            } else {
-                SpaceMode::Tiling
-            };
-            match Self::routing(rift_core::routing::ToggleFloatAsk { mode, focus }) {
-                ToggleFloat::Refused(_) => return EventResponse::default(),
-                ToggleFloat::Unfloat(wid) => {
-                    if let Some(space) = space {
-                        let Some(assigned_workspace) = self
-                            .workspaces()
-                            .reading(window_store.read())
-                            .workspace_for_window(space, wid)
-                            .or_else(|| {
-                                self.workspaces.reading(window_store.read()).active_workspace(space)
-                            })
-                        else {
-                            return EventResponse::default();
-                        };
-
-                        if let Some(layout) = self
-                            .workspaces
-                            .reading(window_store.read())
-                            .active_layout(space, assigned_workspace)
-                        {
-                            self.workspaces[assigned_workspace]
-                                .layout_system
-                                .update(WindowChange::Add(layout, wid, None));
-                            debug!(
-                                "Re-added floating window {:?} to tiling tree in workspace {:?}",
-                                wid, assigned_workspace
-                            );
-                        }
-                    }
-                    self.floats.remove_floating(wid);
-                    self.floats.set_last_focus(None);
-                }
-                ToggleFloat::Float(wid) => {
-                    // The window leaves its own workspace's tree, whichever display the command came
-                    // from: macOS's active display can move (to another display's desktop, say) while
-                    // the window keeps rift's focus.
-                    if let Some(ws_id) = window_store.read().workspace_for_window(wid) {
-                        self.workspaces[ws_id].layout_system.update(WindowChange::Remove(wid));
-                        let home =
-                            self.workspaces.reading(window_store.read()).workspace_space(ws_id);
-                        if options != ToggleWindowFloatingOptions::default()
-                            && let (Some(center), Some(size), Some(current)) = (
-                                home.and_then(|home| visible_space_frames.get(&home))
-                                    .map(|frame| frame.mid()),
-                                self.workspaces[ws_id].layout_state.active_size(),
-                                window_store.window(wid).map(|window| window.frame_monotonic()),
-                            )
-                        {
-                            let screen = CGRect::new(
-                                CGPoint::new(
-                                    center.x - size.width / 2.0,
-                                    center.y - size.height / 2.0,
-                                ),
-                                size,
-                            );
-                            let frame = requested_floating_frame(
-                                current,
-                                screen,
-                                options.center,
-                                options.size,
-                            );
-                            self.floats.store(ws_id, wid, frame);
-                        }
-                    } else {
-                        debug!("Window {:?} is in no workspace; no tiling tree to leave", wid);
-                    }
-                    self.floats.add_floating(wid);
-                    self.floats.set_last_focus(Some(wid));
-                    debug!("Removed window {:?} from tiling tree, now floating", wid);
-                }
-            }
-            return EventResponse::default();
-        }
-
         use rift_core::routing::{
-            Cycle, FocusFloating, Fullscreen, FullscreenFocus, ModeCommand, Placed, Resize, Select,
-            SelectCommand,
+            Cycle, FocusFloating, ModeCommand, Placed, Select, SelectCommand,
         };
         let place = self.command_place(window_store.read(), space);
 
-        if let LayoutCommand::ToggleFullscreen | LayoutCommand::ToggleFullscreenWithinGaps =
-            &command
-        {
-            let target = match command {
-                LayoutCommand::ToggleFullscreenWithinGaps => FloatingFullscreenKind::WithinGaps,
-                _ => FloatingFullscreenKind::Full,
-            };
-            let fullscreen_focus = match focus {
-                rift_core::routing::Focus::Floating(wid) => FullscreenFocus::Floating(
-                    wid,
-                    self.floats.fullscreen_kind(wid).map(crate::layout_engine::floating::core_kind),
-                ),
-                _ => FullscreenFocus::NotFloating,
-            };
-            let asked = crate::layout_engine::floating::core_kind(target);
-            match Self::routing(rift_core::routing::FullscreenAsk {
-                focus: fullscreen_focus,
-                asked,
-                place,
-            }) {
-                Fullscreen::Refused(_) => return EventResponse::default(),
-                Fullscreen::Tiled(At { workspace, layout, .. }) => {
-                    let within_gaps = matches!(command, LayoutCommand::ToggleFullscreenWithinGaps);
-                    let windows = self.workspaces[workspace]
-                        .layout_system
-                        .edit(layout, LayoutEdit::Fullscreen { within_gaps })
-                        .into_windows();
-                    return Self::response_for_raised_windows(windows);
-                }
-                Fullscreen::Floating(wid, how) => {
-                    match how {
-                        rift_core::routing::FloatingFullscreen::Leave => {
-                            self.floats.set_fullscreen(wid, None);
-                        }
-                        rift_core::routing::FloatingFullscreen::Switch => {
-                            self.floats.set_fullscreen(wid, Some(target));
-                        }
-                        rift_core::routing::FloatingFullscreen::Enter => {
-                            // The frame before fullscreen is saved only on entering, never on
-                            // switching between kinds.
-                            if let Some(space) = space {
-                                let ws = self
-                                    .workspaces()
-                                    .reading(window_store.read())
-                                    .workspace_for_window(space, wid)
-                                    .or_else(|| {
-                                        self.workspaces
-                                            .reading(window_store.read())
-                                            .active_workspace(space)
-                                    });
-                                if let (Some(ws), Some(frame)) =
-                                    (ws, window_store.window(wid).map(|w| w.frame_monotonic()))
-                                {
-                                    self.floats.store(ws, wid, frame);
-                                }
-                            }
-                            self.floats.set_fullscreen(wid, Some(target));
-                        }
-                    }
-                    return EventResponse {
-                        changed: true,
-                        raise_windows: vec![wid],
-                        focus_window: Some(wid),
-                        ..EventResponse::default()
-                    };
-                }
-            }
-        }
-
         match command {
-            LayoutCommand::ToggleWindowFloating
-            | LayoutCommand::ToggleWindowFloatingWithOptions(_)
-            | LayoutCommand::MoveStackTab { .. }
-            | LayoutCommand::ToggleFullscreen
-            | LayoutCommand::ToggleFullscreenWithinGaps => {
-                unreachable!("routed above")
+            LayoutCommand::MoveStackTab { window, target } => {
+                let window = WindowId::new(window.pid, window.idx);
+                let target = WindowId::new(target.pid, target.idx);
+                self.move_stack_tab(window_store, visible_spaces, window, target)
             }
+            LayoutCommand::ToggleWindowFloating => self.toggle_float(
+                window_store,
+                space,
+                visible_space_frames,
+                focus,
+                ToggleWindowFloatingOptions::default(),
+            ),
+            LayoutCommand::ToggleWindowFloatingWithOptions(options) => {
+                self.toggle_float(window_store, space, visible_space_frames, focus, options)
+            }
+            LayoutCommand::ToggleFullscreen => self.toggle_fullscreen(
+                window_store,
+                space,
+                focus,
+                place,
+                FloatingFullscreenKind::Full,
+            ),
+            LayoutCommand::ToggleFullscreenWithinGaps => self.toggle_fullscreen(
+                window_store,
+                space,
+                focus,
+                place,
+                FloatingFullscreenKind::WithinGaps,
+            ),
 
             LayoutCommand::ToggleFocusFloating => {
                 let (
@@ -3518,49 +3356,26 @@ impl LayoutEngine {
                     default_orientation,
                 )
             }
-            LayoutCommand::ResizeWindowGrow(_)
-            | LayoutCommand::ResizeWindowShrink(_)
-            | LayoutCommand::ResizeWindowBy { .. } => {
-                let Resize::Resize(At { workspace, layout, .. }) =
-                    Self::routing(rift_core::routing::ResizeAsk { focus, place })
-                else {
-                    return EventResponse::default();
-                };
-                let (amount, orientation) = match command {
-                    LayoutCommand::ResizeWindowGrow(orientation) => (0.05, orientation),
-                    LayoutCommand::ResizeWindowShrink(orientation) => (-0.05, orientation),
-                    LayoutCommand::ResizeWindowBy { amount } => {
-                        (amount.get(), ResizeOrientation::Horizontal)
-                    }
-                    _ => unreachable!(),
-                };
-                self.workspaces[workspace]
-                    .layout_system
-                    .edit(layout, LayoutEdit::Resize { amount, orientation })
-                    .discard();
-                EventResponse::default()
+            LayoutCommand::ResizeWindowGrow(orientation) => {
+                self.resize(focus, place, 0.05, orientation)
             }
-            LayoutCommand::AdjustMasterRatio(_)
-            | LayoutCommand::AdjustMasterCount { .. }
-            | LayoutCommand::PromoteToMaster
-            | LayoutCommand::SwapMasterStack => {
-                let ModeCommand::Act((system, At { layout, .. })) = Self::routing(
-                    rift_core::routing::ModeCommandAsk(master_place(&mut self.workspaces, place)),
-                ) else {
-                    return EventResponse::default();
-                };
-                match command {
-                    LayoutCommand::AdjustMasterRatio(delta) => {
-                        system.adjust_master_ratio(layout, delta.get())
-                    }
-                    LayoutCommand::AdjustMasterCount { delta } => {
-                        system.adjust_master_count(layout, delta)
-                    }
-                    LayoutCommand::PromoteToMaster => system.promote_to_master(layout),
-                    LayoutCommand::SwapMasterStack => system.swap_master_stack(layout),
-                    _ => unreachable!(),
-                }
-                EventResponse::default()
+            LayoutCommand::ResizeWindowShrink(orientation) => {
+                self.resize(focus, place, -0.05, orientation)
+            }
+            LayoutCommand::ResizeWindowBy { amount } => {
+                self.resize(focus, place, amount.get(), ResizeOrientation::Horizontal)
+            }
+            LayoutCommand::AdjustMasterRatio(delta) => self.master(place, |system, layout| {
+                system.adjust_master_ratio(layout, delta.get())
+            }),
+            LayoutCommand::AdjustMasterCount { delta } => {
+                self.master(place, |system, layout| system.adjust_master_count(layout, delta))
+            }
+            LayoutCommand::PromoteToMaster => {
+                self.master(place, |system, layout| system.promote_to_master(layout))
+            }
+            LayoutCommand::SwapMasterStack => {
+                self.master(place, |system, layout| system.swap_master_stack(layout))
             }
             LayoutCommand::RotateMasterStackNext | LayoutCommand::RotateMasterStackPrev => {
                 let ModeCommand::Act((system, At { workspace, layout, .. })) = Self::routing(
@@ -3570,75 +3385,350 @@ impl LayoutEngine {
                 };
                 let backwards = matches!(command, LayoutCommand::RotateMasterStackPrev);
                 let changed = system.rotate_master_stack(layout, backwards);
-                if changed {
-                    self.forget_native_layout_for_workspace(workspace);
+                match rift_core::routing::rotated(workspace, changed) {
+                    rift_core::routing::Rotated::Forget(workspace) => {
+                        self.forget_native_layout_for_workspace(workspace);
+                    }
+                    rift_core::routing::Rotated::Kept => {}
                 }
                 EventResponse {
                     changed,
                     ..EventResponse::default()
                 }
             }
-            LayoutCommand::ScrollStrip { .. }
-            | LayoutCommand::SnapStrip
-            | LayoutCommand::SwitchPresetColumnWidth { .. }
-            | LayoutCommand::CenterSelection => {
-                let ModeCommand::Act((
-                    system,
-                    At {
-                        workspace: workspace_id,
-                        layout,
-                        ..
-                    },
-                )) = Self::routing(rift_core::routing::ModeCommandAsk(strip_place(
-                    &mut self.workspaces,
-                    place,
-                )))
-                else {
-                    return EventResponse::default();
+            LayoutCommand::ScrollStrip { delta } => self.scroll_strip(place, delta.get()),
+            LayoutCommand::SnapStrip => self.strip(place, |system, layout| {
+                let focus_window = system.snap_to_nearest_column(layout);
+                EventResponse {
+                    changed: focus_window.is_some(),
+                    focus_window,
+                    ..EventResponse::default()
+                }
+            }),
+            LayoutCommand::SwitchPresetColumnWidth { backwards } => {
+                self.strip(place, |system, layout| EventResponse {
+                    changed: system.switch_preset_column_width(layout, backwards),
+                    ..EventResponse::default()
+                })
+            }
+            LayoutCommand::CenterSelection => self.strip(place, |system, layout| {
+                system.center_selected_column(layout);
+                EventResponse::default()
+            }),
+        }
+    }
+
+    /// A stack tab dragged onto another: the stack line belongs to whichever display it was dragged
+    /// on, not the command space, so the layout holding the window is found.
+    fn move_stack_tab(
+        &mut self,
+        window_store: &mut WindowsMut<'_>,
+        visible_spaces: &[SpaceId],
+        window: WindowId,
+        target: WindowId,
+    ) -> EventResponse {
+        self.forget_native_layout_for_window(window_store.read(), window);
+        let changed = visible_spaces.iter().any(|&space| {
+            self.workspaces
+                .reading(window_store.read())
+                .active_layout_for_space(space)
+                .is_some_and(|(ws_id, layout)| {
+                    let system = &mut self.workspaces[ws_id].layout_system;
+                    system.contains_window(layout, window)
+                        && system.edit(layout, LayoutEdit::ReorderTab { window, target }).changed()
+                })
+        });
+        EventResponse {
+            changed,
+            ..EventResponse::default()
+        }
+    }
+
+    /// A floating window's workspace as the command's Space reads it.
+    fn float_home(
+        &self,
+        windows: Windows<'_>,
+        space: Option<SpaceId>,
+        window: WindowId,
+    ) -> rift_core::routing::FloatHome<VirtualWorkspaceId> {
+        use rift_core::routing::FloatHome;
+        let Some(space) = space else {
+            return FloatHome::NoSpace;
+        };
+        let reading = self.workspaces.reading(windows);
+        match reading
+            .workspace_for_window(space, window)
+            .or_else(|| reading.active_workspace(space))
+        {
+            Some(workspace) => FloatHome::Workspace(workspace),
+            None => FloatHome::NoWorkspace,
+        }
+    }
+
+    fn toggle_float(
+        &mut self,
+        window_store: &mut WindowsMut<'_>,
+        space: Option<SpaceId>,
+        visible_space_frames: &HashMap<SpaceId, CGRect>,
+        focus: rift_core::routing::Focus<WindowId>,
+        options: ToggleWindowFloatingOptions,
+    ) -> EventResponse {
+        use rift_core::routing::{
+            FloatFacts, FloatHome, FloatOptions, Floated, GeometryClear, Rejoin, Requested,
+            SpaceMode, ToggleFloat,
+        };
+        match rift_core::routing::geometry_clear(focus) {
+            GeometryClear::Clear(window) => window_store.clear_floating_display_geometry(window),
+            GeometryClear::Nothing => {}
+        }
+        let mode = if space.is_some_and(|space| {
+            self.active_layout_mode_at(window_store.read(), space) == LayoutMode::Floating
+        }) {
+            SpaceMode::Floating
+        } else {
+            SpaceMode::Tiling
+        };
+        match Self::routing(rift_core::routing::ToggleFloatAsk { mode, focus }) {
+            ToggleFloat::Refused(_) => {}
+            ToggleFloat::Unfloat(wid) => {
+                let home = match self.float_home(window_store.read(), space, wid) {
+                    FloatHome::NoSpace => FloatHome::NoSpace,
+                    FloatHome::NoWorkspace => FloatHome::NoWorkspace,
+                    FloatHome::Workspace(workspace) => FloatHome::Workspace((
+                        workspace,
+                        space.and_then(|space| {
+                            self.workspaces
+                                .reading(window_store.read())
+                                .active_layout(space, workspace)
+                        }),
+                    )),
                 };
-                let mut response = EventResponse::default();
-                match command {
-                    LayoutCommand::ScrollStrip { delta } => {
-                        if let Some((direction, excess)) =
-                            system.scroll_by_delta(layout, delta.get())
-                        {
-                            let key = (workspace_id, layout, direction);
-                            let run = self
-                                .scroll_boundary
-                                .filter(|(previous, _)| *previous == key)
-                                .map(|(_, amount)| amount);
-                            let threshold =
-                                self.layout_settings.scrolling.gestures.workspace_switch_threshold;
-                            match Self::routing(rift_core::routing::BoundaryAsk {
-                                run,
-                                excess,
-                                threshold,
-                            }) {
-                                rift_core::routing::Boundary::Hit => {
-                                    self.scroll_boundary = None;
-                                    response.boundary_hit = Some(direction);
-                                }
-                                rift_core::routing::Boundary::Running(accumulated) => {
-                                    self.scroll_boundary = Some((key, accumulated));
-                                }
+                match rift_core::routing::rejoin(home) {
+                    Rejoin::Nothing => return EventResponse::default(),
+                    Rejoin::Unmark => {}
+                    Rejoin::Tree { workspace, layout } => {
+                        self.workspaces[workspace]
+                            .layout_system
+                            .update(WindowChange::Add(layout, wid, None));
+                        debug!(
+                            "Re-added floating window {:?} to tiling tree in workspace {:?}",
+                            wid, workspace
+                        );
+                    }
+                }
+                self.floats.remove_floating(wid);
+                self.floats.set_last_focus(None);
+            }
+            ToggleFloat::Float(wid) => {
+                // The window leaves its own workspace's tree, whichever display the command came
+                // from: macOS's active display can move (to another display's desktop, say) while
+                // the window keeps rift's focus.
+                let facts = match window_store.read().workspace_for_window(wid) {
+                    None => FloatFacts::Unassigned,
+                    Some(workspace) => {
+                        let home =
+                            self.workspaces.reading(window_store.read()).workspace_space(workspace);
+                        let frame = match (
+                            home.and_then(|home| visible_space_frames.get(&home))
+                                .map(|frame| frame.mid()),
+                            self.workspaces[workspace].layout_state.active_size(),
+                            window_store.window(wid).map(|window| window.frame_monotonic()),
+                        ) {
+                            (Some(center), Some(size), Some(current)) => {
+                                Some((center, size, current))
                             }
-                        } else {
-                            self.scroll_boundary = None;
+                            _ => None,
+                        };
+                        FloatFacts::Assigned {
+                            workspace,
+                            options: if options == ToggleWindowFloatingOptions::default() {
+                                FloatOptions::Default
+                            } else {
+                                FloatOptions::Custom
+                            },
+                            frame,
                         }
                     }
-                    LayoutCommand::SnapStrip => {
-                        response.focus_window = system.snap_to_nearest_column(layout);
-                        response.changed = response.focus_window.is_some();
+                };
+                match rift_core::routing::floated(facts) {
+                    Floated::MarkOnly => {
+                        debug!("Window {:?} is in no workspace; no tiling tree to leave", wid);
                     }
-                    LayoutCommand::SwitchPresetColumnWidth { backwards } => {
-                        response.changed = system.switch_preset_column_width(layout, backwards);
+                    Floated::LeaveTree { workspace, frame } => {
+                        self.workspaces[workspace].layout_system.update(WindowChange::Remove(wid));
+                        match frame {
+                            Requested::AsIs => {}
+                            Requested::Store((center, size, current)) => {
+                                let screen = CGRect::new(
+                                    CGPoint::new(
+                                        center.x - size.width / 2.0,
+                                        center.y - size.height / 2.0,
+                                    ),
+                                    size,
+                                );
+                                let frame = requested_floating_frame(
+                                    current,
+                                    screen,
+                                    options.center,
+                                    options.size,
+                                );
+                                self.floats.store(workspace, wid, frame);
+                            }
+                        }
                     }
-                    LayoutCommand::CenterSelection => system.center_selected_column(layout),
-                    _ => unreachable!(),
                 }
-                response
+                self.floats.add_floating(wid);
+                self.floats.set_last_focus(Some(wid));
+                debug!("Removed window {:?} from tiling tree, now floating", wid);
             }
         }
+        EventResponse::default()
+    }
+
+    fn toggle_fullscreen(
+        &mut self,
+        window_store: &mut WindowsMut<'_>,
+        space: Option<SpaceId>,
+        focus: rift_core::routing::Focus<WindowId>,
+        place: rift_core::routing::Place<At>,
+        target: FloatingFullscreenKind,
+    ) -> EventResponse {
+        use rift_core::routing::{FloatingFullscreen, Fullscreen, FullscreenFocus, SavedFrame};
+        let fullscreen_focus = match focus {
+            rift_core::routing::Focus::Floating(wid) => FullscreenFocus::Floating(
+                wid,
+                self.floats.fullscreen_kind(wid).map(crate::layout_engine::floating::core_kind),
+            ),
+            _ => FullscreenFocus::NotFloating,
+        };
+        let asked = crate::layout_engine::floating::core_kind(target);
+        match Self::routing(rift_core::routing::FullscreenAsk {
+            focus: fullscreen_focus,
+            asked,
+            place,
+        }) {
+            Fullscreen::Refused(_) => EventResponse::default(),
+            Fullscreen::Tiled(At { workspace, layout, .. }) => {
+                let within_gaps = target == FloatingFullscreenKind::WithinGaps;
+                let windows = self.workspaces[workspace]
+                    .layout_system
+                    .edit(layout, LayoutEdit::Fullscreen { within_gaps })
+                    .into_windows();
+                Self::response_for_raised_windows(windows)
+            }
+            Fullscreen::Floating(wid, how) => {
+                match how {
+                    FloatingFullscreen::Leave => self.floats.set_fullscreen(wid, None),
+                    FloatingFullscreen::Switch => self.floats.set_fullscreen(wid, Some(target)),
+                    FloatingFullscreen::Enter => {
+                        // The frame before fullscreen is saved only on entering, never on
+                        // switching between kinds.
+                        let home = self.float_home(window_store.read(), space, wid);
+                        let frame = window_store.window(wid).map(|w| w.frame_monotonic());
+                        match rift_core::routing::saved_frame(home, frame) {
+                            SavedFrame::Save { workspace, frame } => {
+                                self.floats.store(workspace, wid, frame);
+                            }
+                            SavedFrame::Unsaved => {}
+                        }
+                        self.floats.set_fullscreen(wid, Some(target));
+                    }
+                }
+                EventResponse {
+                    changed: true,
+                    raise_windows: vec![wid],
+                    focus_window: Some(wid),
+                    ..EventResponse::default()
+                }
+            }
+        }
+    }
+
+    fn resize(
+        &mut self,
+        focus: rift_core::routing::Focus<WindowId>,
+        place: rift_core::routing::Place<At>,
+        amount: f64,
+        orientation: ResizeOrientation,
+    ) -> EventResponse {
+        let rift_core::routing::Resize::Resize(At { workspace, layout, .. }) =
+            Self::routing(rift_core::routing::ResizeAsk { focus, place })
+        else {
+            return EventResponse::default();
+        };
+        self.workspaces[workspace]
+            .layout_system
+            .edit(layout, LayoutEdit::Resize { amount, orientation })
+            .discard();
+        EventResponse::default()
+    }
+
+    /// A master-stack command, on the layout its place finds if that is a master-stack layout.
+    fn master(
+        &mut self,
+        place: rift_core::routing::Place<At>,
+        edit: impl FnOnce(&mut crate::layout_engine::systems::MasterStackLayoutSystem, LayoutId),
+    ) -> EventResponse {
+        if let rift_core::routing::ModeCommand::Act((system, At { layout, .. })) = Self::routing(
+            rift_core::routing::ModeCommandAsk(master_place(&mut self.workspaces, place)),
+        ) {
+            edit(system, layout);
+        }
+        EventResponse::default()
+    }
+
+    /// A strip command, on the layout its place finds if that is a scrolling layout.
+    fn strip(
+        &mut self,
+        place: rift_core::routing::Place<At>,
+        command: impl FnOnce(
+            &mut crate::layout_engine::systems::ScrollingLayoutSystem,
+            LayoutId,
+        ) -> EventResponse,
+    ) -> EventResponse {
+        match Self::routing(rift_core::routing::ModeCommandAsk(strip_place(
+            &mut self.workspaces,
+            place,
+        ))) {
+            rift_core::routing::ModeCommand::Act((system, At { layout, .. })) => {
+                command(system, layout)
+            }
+            _ => EventResponse::default(),
+        }
+    }
+
+    fn scroll_strip(&mut self, place: rift_core::routing::Place<At>, delta: f64) -> EventResponse {
+        use rift_core::routing::{Boundary, StripScroll};
+        let rift_core::routing::ModeCommand::Act((system, At { workspace, layout, .. })) =
+            Self::routing(rift_core::routing::ModeCommandAsk(strip_place(
+                &mut self.workspaces,
+                place,
+            )))
+        else {
+            return EventResponse::default();
+        };
+        let mut response = EventResponse::default();
+        match rift_core::routing::strip_scroll(system.scroll_by_delta(layout, delta)) {
+            StripScroll::Reset => self.scroll_boundary = None,
+            StripScroll::AtEdge((direction, excess)) => {
+                let key = (workspace, layout, direction);
+                let run = self
+                    .scroll_boundary
+                    .filter(|(previous, _)| *previous == key)
+                    .map(|(_, amount)| amount);
+                let threshold = self.layout_settings.scrolling.gestures.workspace_switch_threshold;
+                match Self::routing(rift_core::routing::BoundaryAsk { run, excess, threshold }) {
+                    Boundary::Hit => {
+                        self.scroll_boundary = None;
+                        response.boundary_hit = Some(direction);
+                    }
+                    Boundary::Running(accumulated) => {
+                        self.scroll_boundary = Some((key, accumulated));
+                    }
+                }
+            }
+        }
+        response
     }
 
     #[cfg(test)]
@@ -4715,7 +4805,7 @@ impl LayoutEngine {
         self.native.step(MemoryEvent::Forgotten(source));
         self.native.step(MemoryEvent::Forgotten(destination));
         self.workspaces[source].layout_system.update(WindowChange::Remove(window));
-        let directional = matches!(projection, Projection::Toward { .. });
+        let float_focus = projection.float_focus();
         match projection {
             Projection::Float { observed } => {
                 self.floats.add_floating(window);
@@ -4759,9 +4849,13 @@ impl LayoutEngine {
             }
             Afterwards::AsIs => {}
         }
-        // A directional move leaves the floating state alone, its focus included.
-        if !directional && self.floats.focused() == Some(window) {
-            self.floats.set_focused(None);
+        match float_focus {
+            rift_core::placement::FloatFocusAfter::Clear => {
+                if self.floats.focused() == Some(window) {
+                    self.floats.set_focused(None);
+                }
+            }
+            rift_core::placement::FloatFocusAfter::Keep => {}
         }
         true
     }

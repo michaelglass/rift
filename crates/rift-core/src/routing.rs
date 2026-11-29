@@ -1673,6 +1673,150 @@ impl<W> RouteAsk for BelongingAsk<W> {
     }
 }
 
+/// The floating display geometry the floating toggle clears: the focused window's, whatever the
+/// toggle then does (a refused toggle included).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeometryClear<W> {
+    Clear(W),
+    Nothing,
+}
+
+pub fn geometry_clear<W>(focus: Focus<W>) -> GeometryClear<W> {
+    match focus {
+        Focus::Unfocused => GeometryClear::Nothing,
+        Focus::Floating(window) | Focus::Tiled(window) => GeometryClear::Clear(window),
+    }
+}
+
+/// A floating window's workspace as the command's Space reads it: the window's own workspace
+/// there, else the Space's active one (`H`, that workspace and what the caller needs of it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloatHome<H> {
+    NoSpace,
+    NoWorkspace,
+    Workspace(H),
+}
+
+/// What unfloating a window does about the tiling tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rejoin<K, L> {
+    /// The command's Space shows no workspace for it: nothing happens, the window stays floating.
+    Nothing,
+    /// No Space, or its workspace has no layout: it only leaves the floating set.
+    Unmark,
+    /// It rejoins its workspace's tree, then leaves the floating set.
+    Tree { workspace: K, layout: L },
+}
+
+/// `home`: the workspace, and its active layout on the Space if it has one.
+pub fn rejoin<K, L>(home: FloatHome<(K, Option<L>)>) -> Rejoin<K, L> {
+    match home {
+        FloatHome::NoWorkspace => Rejoin::Nothing,
+        FloatHome::NoSpace | FloatHome::Workspace((_, None)) => Rejoin::Unmark,
+        FloatHome::Workspace((workspace, Some(layout))) => Rejoin::Tree { workspace, layout },
+    }
+}
+
+/// Whether the floating toggle asked for a frame (a centre or a size) or only the toggle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloatOptions {
+    Default,
+    Custom,
+}
+
+/// A window being floated, as its assignment reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloatFacts<K, F> {
+    /// In no workspace: no tree to leave.
+    Unassigned,
+    /// `frame`: what the requested frame is made from (the home display's centre, the
+    /// workspace's size, the window's frame), if all of it is known.
+    Assigned {
+        workspace: K,
+        options: FloatOptions,
+        frame: Option<F>,
+    },
+}
+
+/// What floating a window does besides marking it floating.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Floated<K, F> {
+    MarkOnly,
+    /// It leaves its workspace's tree; a requested frame is stored for it there.
+    LeaveTree {
+        workspace: K,
+        frame: Requested<F>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Requested<F> {
+    AsIs,
+    Store(F),
+}
+
+pub fn floated<K, F>(facts: FloatFacts<K, F>) -> Floated<K, F> {
+    match facts {
+        FloatFacts::Unassigned => Floated::MarkOnly,
+        FloatFacts::Assigned { workspace, options, frame } => Floated::LeaveTree {
+            workspace,
+            frame: match (options, frame) {
+                (FloatOptions::Custom, Some(frame)) => Requested::Store(frame),
+                (FloatOptions::Default, _) | (FloatOptions::Custom, None) => Requested::AsIs,
+            },
+        },
+    }
+}
+
+/// Whether entering floating fullscreen saves the frame before it (only entering does; a switch
+/// between kinds never does).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedFrame<K, F> {
+    Save { workspace: K, frame: F },
+    Unsaved,
+}
+
+pub fn saved_frame<K, F>(home: FloatHome<K>, frame: Option<F>) -> SavedFrame<K, F> {
+    match (home, frame) {
+        (FloatHome::Workspace(workspace), Some(frame)) => SavedFrame::Save { workspace, frame },
+        (FloatHome::NoSpace | FloatHome::NoWorkspace, _) | (FloatHome::Workspace(_), None) => {
+            SavedFrame::Unsaved
+        }
+    }
+}
+
+/// What a master-stack rotation does about the workspace's native snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rotated<K> {
+    /// The order changed: the snapshot is forgotten.
+    Forget(K),
+    Kept,
+}
+
+pub fn rotated<K>(workspace: K, changed: bool) -> Rotated<K> {
+    if changed {
+        Rotated::Forget(workspace)
+    } else {
+        Rotated::Kept
+    }
+}
+
+/// What a strip scroll does with the run toward the workspace switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StripScroll<E> {
+    /// The scroll stayed within the strip: the run resets.
+    Reset,
+    /// It went past an edge (`E`, which edge and by how much): the boundary decides.
+    AtEdge(E),
+}
+
+pub fn strip_scroll<E>(edge: Option<E>) -> StripScroll<E> {
+    match edge {
+        None => StripScroll::Reset,
+        Some(edge) => StripScroll::AtEdge(edge),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1960,5 +2104,58 @@ mod tests {
         assert_eq!(boundary(None, 0.4, 1.0), Boundary::Running(0.4));
         assert_eq!(boundary(Some(0.6), 0.4, 1.0), Boundary::Hit);
         assert_eq!(boundary(Some(0.2), 0.25, 1.0), Boundary::Running(0.45));
+    }
+}
+
+#[cfg(test)]
+mod body_tests {
+    use super::*;
+
+    #[test]
+    fn the_command_bodies_choose_by_their_facts() {
+        assert_eq!(geometry_clear(Focus::Floating(1u8)), GeometryClear::Clear(1));
+        assert_eq!(geometry_clear(Focus::Tiled(1u8)), GeometryClear::Clear(1));
+        assert_eq!(geometry_clear(Focus::<u8>::Unfocused), GeometryClear::Nothing);
+        assert_eq!(
+            rejoin(FloatHome::<(u8, Option<char>)>::NoWorkspace),
+            Rejoin::Nothing
+        );
+        assert_eq!(rejoin(FloatHome::<(u8, Option<char>)>::NoSpace), Rejoin::Unmark);
+        assert_eq!(rejoin(FloatHome::Workspace((1u8, None::<char>))), Rejoin::Unmark);
+        assert_eq!(rejoin(FloatHome::Workspace((1u8, Some('L')))), Rejoin::Tree {
+            workspace: 1,
+            layout: 'L'
+        });
+        assert_eq!(floated(FloatFacts::<u8, char>::Unassigned), Floated::MarkOnly);
+        let assigned =
+            |options, frame| floated(FloatFacts::Assigned { workspace: 1u8, options, frame });
+        assert_eq!(assigned(FloatOptions::Custom, Some('F')), Floated::LeaveTree {
+            workspace: 1,
+            frame: Requested::Store('F')
+        });
+        assert_eq!(assigned(FloatOptions::Custom, None), Floated::LeaveTree {
+            workspace: 1,
+            frame: Requested::AsIs
+        });
+        assert_eq!(assigned(FloatOptions::Default, Some('F')), Floated::LeaveTree {
+            workspace: 1,
+            frame: Requested::AsIs
+        });
+        assert_eq!(
+            saved_frame(FloatHome::Workspace(1u8), Some('F')),
+            SavedFrame::Save { workspace: 1, frame: 'F' }
+        );
+        assert_eq!(
+            saved_frame(FloatHome::Workspace(1u8), None::<char>),
+            SavedFrame::Unsaved
+        );
+        assert_eq!(
+            saved_frame(FloatHome::<u8>::NoWorkspace, Some('F')),
+            SavedFrame::Unsaved
+        );
+        assert_eq!(rotated(1u8, true), Rotated::Forget(1));
+        assert_eq!(rotated(1u8, false), Rotated::Kept);
+        assert_eq!(strip_scroll(Some('E')), StripScroll::AtEdge('E'));
+        assert_eq!(strip_scroll(None::<char>), StripScroll::Reset);
     }
 }

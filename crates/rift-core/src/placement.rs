@@ -725,6 +725,25 @@ pub enum Projection<D, T, L> {
     },
 }
 
+/// What a relocation does with the floating focus, if it is on the moved window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloatFocusAfter {
+    Clear,
+    /// A directional move leaves the floating state alone, its focus included.
+    Keep,
+}
+
+impl<D, T, L> Projection<D, T, L> {
+    pub fn float_focus(&self) -> FloatFocusAfter {
+        match self {
+            Projection::Toward { .. } => FloatFocusAfter::Keep,
+            Projection::Float { .. } | Projection::Unfloat { .. } | Projection::Tile { .. } => {
+                FloatFocusAfter::Clear
+            }
+        }
+    }
+}
+
 /// The window's state after it lands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Afterwards {

@@ -1305,3 +1305,57 @@ fn a_quit_clears_only_its_own_apps_last_focus() {
     assert_eq!(engine.workspaces[first].last_focused(), None);
     assert_eq!(engine.workspaces[second].last_focused(), Some(staying));
 }
+
+/// The floating toggle clears the focused window's floating display geometry: a later projection
+/// starts from the frame it is given, not the retained one.
+#[test]
+fn the_floating_toggle_clears_the_focused_windows_display_geometry() {
+    let settings = VirtualWorkspaceSettings::default();
+    let space = SpaceId::new(911);
+    let (mut engine, mut store) = fresh(&settings, &[(space, "display")]);
+    let workspace = ws(&engine, store.view(), space, 0);
+    let window = win(9, 1);
+    open(&mut engine, &mut store.view_mut(), workspace, window);
+    let here = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1200.0, 800.0));
+    let there = CGRect::new(CGPoint::new(1200.0, 0.0), CGSize::new(1200.0, 800.0));
+    let intended = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(400.0, 300.0));
+    let given = CGRect::new(CGPoint::new(100.0, 100.0), CGSize::new(400.0, 300.0));
+    let projected = store.view_mut().project_floating_frame(window, intended, Some(here), there);
+    assert_ne!(projected, intended, "the projection is retained");
+    engine.floats.set_focused(Some(window));
+    let _ = engine.handle_command(
+        &mut store.view_mut(),
+        Some(space),
+        &[space],
+        &HashMap::default(),
+        rift_protocol::LayoutCommand::ToggleWindowFloating,
+    );
+    assert_eq!(
+        store.view_mut().project_floating_frame(window, given, Some(here), here),
+        given
+    );
+}
+
+/// A strip scroll that stays within the strip ends the run toward the workspace switch.
+#[test]
+fn a_strip_scroll_within_the_strip_resets_the_run() {
+    let settings = VirtualWorkspaceSettings::default();
+    let space = SpaceId::new(912);
+    let (mut engine, mut store) = fresh(&settings, &[(space, "display")]);
+    let workspace = ws(&engine, store.view(), space, 0);
+    engine.switch_workspace_layout_mode(store.view(), space, workspace, LayoutMode::Scrolling);
+    open(&mut engine, &mut store.view_mut(), workspace, win(9, 1));
+    let layout = engine.workspaces[workspace].active_layout().unwrap();
+    engine.scroll_boundary =
+        Some(((workspace, layout, crate::layout_engine::Direction::Right), 0.1));
+    let _ = engine.handle_command(
+        &mut store.view_mut(),
+        Some(space),
+        &[space],
+        &HashMap::default(),
+        rift_protocol::LayoutCommand::ScrollStrip {
+            delta: rift_protocol::Amount::literal(0.1),
+        },
+    );
+    assert_eq!(engine.scroll_boundary, None);
+}
