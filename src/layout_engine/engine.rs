@@ -3065,16 +3065,11 @@ impl LayoutEngine {
             LayoutCommand::ToggleWindowFloatingWithOptions(options) => {
                 self.toggle_float(window_store, space, visible_space_frames, focus, options)
             }
-            LayoutCommand::ToggleFullscreen => self.toggle_fullscreen(
-                window_store,
-                space,
-                focus,
-                place,
-                FloatingFullscreenKind::Full,
-            ),
+            LayoutCommand::ToggleFullscreen => {
+                self.toggle_fullscreen(window_store, focus, place, FloatingFullscreenKind::Full)
+            }
             LayoutCommand::ToggleFullscreenWithinGaps => self.toggle_fullscreen(
                 window_store,
-                space,
                 focus,
                 place,
                 FloatingFullscreenKind::WithinGaps,
@@ -3444,27 +3439,6 @@ impl LayoutEngine {
         }
     }
 
-    /// A floating window's workspace as the command's Space reads it.
-    fn float_home(
-        &self,
-        windows: Windows<'_>,
-        space: Option<SpaceId>,
-        window: WindowId,
-    ) -> rift_core::routing::FloatHome<VirtualWorkspaceId> {
-        use rift_core::routing::FloatHome;
-        let Some(space) = space else {
-            return FloatHome::NoSpace;
-        };
-        let reading = self.workspaces.reading(windows);
-        match reading
-            .workspace_for_window(space, window)
-            .or_else(|| reading.active_workspace(space))
-        {
-            Some(workspace) => FloatHome::Workspace(workspace),
-            None => FloatHome::NoWorkspace,
-        }
-    }
-
     fn toggle_float(
         &mut self,
         window_store: &mut WindowsMut<'_>,
@@ -3588,7 +3562,6 @@ impl LayoutEngine {
     fn toggle_fullscreen(
         &mut self,
         window_store: &mut WindowsMut<'_>,
-        space: Option<SpaceId>,
         focus: rift_core::routing::Focus<WindowId>,
         place: rift_core::routing::Place<At>,
         target: FloatingFullscreenKind,
@@ -3623,7 +3596,12 @@ impl LayoutEngine {
                     FloatingFullscreen::Enter => {
                         // The frame before fullscreen is saved only on entering, never on
                         // switching between kinds.
-                        let home = self.float_home(window_store.read(), space, wid);
+                        // Under the window's own workspace, whichever display the command came
+                        // from.
+                        let home = match window_store.read().workspace_for_window(wid) {
+                            Some(workspace) => rift_core::routing::FrameHome::Workspace(workspace),
+                            None => rift_core::routing::FrameHome::Unassigned,
+                        };
                         let frame = window_store.window(wid).map(|w| w.frame_monotonic());
                         match rift_core::routing::saved_frame(home, frame) {
                             SavedFrame::Save { workspace, frame } => {

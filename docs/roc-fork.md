@@ -2825,6 +2825,12 @@ tree. Shown by `unfloating_rejoins_the_windows_own_tree_from_another_displays_co
 failed first. The fork rejoins the window's own workspace's tree, or refuses by name
 (`RejoinRefusal::{Unassigned, WorkspaceHasNoLayout}`) and leaves it floating.
 
+**Upstream candidate (fixed in the fork 2026-11-29):** entering floating fullscreen saves the
+frame before it under the command Space's workspace, so entered from another display (the same
+path as the unfloat above) it goes under that display's workspace, where nothing looks for it.
+Shown by `entering_fullscreen_from_another_displays_command_saves_the_frame_at_home`, which failed
+first. The fork saves it under the window's own workspace.
+
 **Upstream candidate:** `rift-cli`'s help example `rift-cli execute window resize-by --amount
 -0.10` fails: clap reads `-0.10` as a flag; `--amount=-0.10` works. Not fixed in the fork.
 

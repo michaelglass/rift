@@ -1424,3 +1424,41 @@ fn an_unfloat_with_no_tree_to_rejoin_leaves_the_window_floating() {
         "no workspace: it stays floating"
     );
 }
+
+/// Entering floating fullscreen saves the frame under the window's own workspace, whichever
+/// display the command came from.
+#[test]
+fn entering_fullscreen_from_another_displays_command_saves_the_frame_at_home() {
+    let settings = VirtualWorkspaceSettings::default();
+    let (left, right) = (SpaceId::new(916), SpaceId::new(917));
+    let (mut engine, mut store) = fresh(&settings, &[(left, "left"), (right, "right")]);
+    let (home, other) = (
+        ws(&engine, store.view(), left, 0),
+        ws(&engine, store.view(), right, 0),
+    );
+    let window = win(9, 1);
+    open(&mut engine, &mut store.view_mut(), home, window);
+    engine.floats.set_focused(Some(window));
+    let _ = engine.handle_command(
+        &mut store.view_mut(),
+        Some(left),
+        &[left, right],
+        &HashMap::default(),
+        rift_protocol::LayoutCommand::ToggleWindowFloating,
+    );
+    assert!(engine.floats.is_floating(window), "floated");
+    let _ = engine.handle_command(
+        &mut store.view_mut(),
+        Some(right),
+        &[left, right],
+        &HashMap::default(),
+        rift_protocol::LayoutCommand::ToggleFullscreen,
+    );
+    assert!(engine.floats.fullscreen_kind(window).is_some(), "entered");
+    assert_eq!(
+        engine.floats.get(other, window),
+        None,
+        "not under the other display's workspace"
+    );
+    assert!(engine.floats.get(home, window).is_some(), "saved at home");
+}

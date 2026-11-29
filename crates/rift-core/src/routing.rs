@@ -1688,15 +1688,6 @@ pub fn geometry_clear<W>(focus: Focus<W>) -> GeometryClear<W> {
     }
 }
 
-/// A floating window's workspace as the command's Space reads it: the window's own workspace
-/// there, else the Space's active one (`H`, that workspace and what the caller needs of it).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FloatHome<H> {
-    NoSpace,
-    NoWorkspace,
-    Workspace(H),
-}
-
 /// A window being unfloated, as its own workspace reads it (never the command's Space: macOS's
 /// active display can move while the window keeps rift's focus).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1784,6 +1775,13 @@ pub fn floated<K, F>(facts: FloatFacts<K, F>) -> Floated<K, F> {
     }
 }
 
+/// The workspace a floating window's frame is kept under: its own (never the command Space's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameHome<K> {
+    Unassigned,
+    Workspace(K),
+}
+
 /// Whether entering floating fullscreen saves the frame before it (only entering does; a switch
 /// between kinds never does).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1792,12 +1790,10 @@ pub enum SavedFrame<K, F> {
     Unsaved,
 }
 
-pub fn saved_frame<K, F>(home: FloatHome<K>, frame: Option<F>) -> SavedFrame<K, F> {
+pub fn saved_frame<K, F>(home: FrameHome<K>, frame: Option<F>) -> SavedFrame<K, F> {
     match (home, frame) {
-        (FloatHome::Workspace(workspace), Some(frame)) => SavedFrame::Save { workspace, frame },
-        (FloatHome::NoSpace | FloatHome::NoWorkspace, _) | (FloatHome::Workspace(_), None) => {
-            SavedFrame::Unsaved
-        }
+        (FrameHome::Workspace(workspace), Some(frame)) => SavedFrame::Save { workspace, frame },
+        (FrameHome::Unassigned, _) | (FrameHome::Workspace(_), None) => SavedFrame::Unsaved,
     }
 }
 
@@ -2160,15 +2156,15 @@ mod body_tests {
             frame: Requested::AsIs
         });
         assert_eq!(
-            saved_frame(FloatHome::Workspace(1u8), Some('F')),
+            saved_frame(FrameHome::Workspace(1u8), Some('F')),
             SavedFrame::Save { workspace: 1, frame: 'F' }
         );
         assert_eq!(
-            saved_frame(FloatHome::Workspace(1u8), None::<char>),
+            saved_frame(FrameHome::Workspace(1u8), None::<char>),
             SavedFrame::Unsaved
         );
         assert_eq!(
-            saved_frame(FloatHome::<u8>::NoWorkspace, Some('F')),
+            saved_frame(FrameHome::<u8>::Unassigned, Some('F')),
             SavedFrame::Unsaved
         );
         assert_eq!(rotated(1u8, true), Rotated::Forget(1));
