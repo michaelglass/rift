@@ -1149,9 +1149,11 @@ impl AnimationManager {
             CameraMotion::HoldsStill => false,
         };
         let animate_camera = follows
-            && rift_core::rules::animates(
-                setting,
-                reactor.config.settings.animate,
+            && rift_core::rules::finish_animates(
+                crate::layout_engine::LayoutEngine::configuring(&rift_core::rules::AnimatesAsk {
+                    animate: setting,
+                    global: reactor.config.settings.animate,
+                }),
                 power::is_low_power_mode_enabled,
             );
         let presentation = reactor.present_camera(space, animate_camera, None, Instant::now());

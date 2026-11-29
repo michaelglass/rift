@@ -3,9 +3,20 @@
 
 use std::collections::HashSet;
 
+use rift_core::mode_switch::Mode;
 use rift_core::rules::{
-    Fallback, Match, MatchedOn, Observation, RulesChoice, RulesQuestion, Selection, choose_rules,
+    Animate, Animated, Animates, DisplayRule, Fallback, Layout, Match, MatchedOn, Names,
+    Observation, RuleMatch, RulesChoice, RulesQuestion, Selection, choose_rules,
 };
+
+const MODES: [Mode; 6] = [
+    Mode::Traditional,
+    Mode::Bsp,
+    Mode::Stack,
+    Mode::MasterStack,
+    Mode::Scrolling,
+    Mode::Floating,
+];
 
 /// xorshift64*: deterministic, no dependency.
 struct Rng(u64);
@@ -20,7 +31,54 @@ impl Rng {
 
     fn below(&mut self, n: u64) -> u64 { self.next() % n }
 
+    fn mode(&mut self) -> Mode { MODES[self.below(6) as usize] }
+
     fn question(&mut self) -> RulesQuestion {
+        match self.below(5) {
+            0 => self.select(),
+            1 => {
+                let len = self.below(6) as usize;
+                let candidates = (0..len)
+                    .map(|_| match self.below(3) {
+                        0 => RuleMatch::Unmatched,
+                        1 => RuleMatch::Matched(Layout::Unset),
+                        _ => RuleMatch::Matched(Layout::Set(self.mode())),
+                    })
+                    .collect();
+                RulesQuestion::Layout {
+                    candidates,
+                    default: self.mode(),
+                }
+            }
+            2 => {
+                let len = self.below(6) as usize;
+                let candidates = (0..len)
+                    .map(|_| match self.below(3) {
+                        0 => RuleMatch::Unmatched,
+                        1 => RuleMatch::Matched(Names::Nothing),
+                        _ => RuleMatch::Matched(Names::Displays),
+                    })
+                    .collect();
+                RulesQuestion::Display { candidates }
+            }
+            3 => RulesQuestion::Animate(match self.below(4) {
+                0 => Animated::Scrolling(None),
+                1 => Animated::Scrolling(Some(self.below(2) == 0)),
+                2 => Animated::OtherLayout,
+                _ => Animated::NoWorkspace,
+            }),
+            _ => RulesQuestion::Animates {
+                animate: if self.below(2) == 0 {
+                    Animate::Global
+                } else {
+                    Animate::Layout(self.below(2) == 0)
+                },
+                global: self.below(2) == 0,
+            },
+        }
+    }
+
+    fn select(&mut self) -> RulesQuestion {
         let len = self.below(9) as usize;
         let candidates = (0..len)
             .map(|_| match self.below(3) {
@@ -57,17 +115,24 @@ fn the_roc_core_makes_the_rule_selection_as_the_rust_core_does() {
         let rust = choose_rules(question.clone());
         let roc = rift_core_roc::rules::engine_rules(question.clone());
         assert_eq!(roc, rust, "case {case}: {question:?}");
-        let RulesChoice::Select(selection) = rust;
-        seen.insert(match selection {
-            Selection::NoRule => "none",
-            Selection::Rule { fallback: Fallback::AsIs, .. } => "as is",
-            Selection::Rule {
+        seen.insert(match rust {
+            RulesChoice::Select(Selection::NoRule) => "select none",
+            RulesChoice::Select(Selection::Rule { fallback: Fallback::AsIs, .. }) => "select as is",
+            RulesChoice::Select(Selection::Rule {
                 fallback: Fallback::TitleIndependent,
                 ..
-            } => "title-independent",
+            }) => "select title-independent",
+            RulesChoice::Layout(_) => "layout",
+            RulesChoice::Display(DisplayRule::NoPreference) => "display none",
+            RulesChoice::Display(DisplayRule::Rule(_)) => "display rule",
+            RulesChoice::Animate(Animate::Layout(_)) => "animate layout",
+            RulesChoice::Animate(Animate::Global) => "animate global",
+            RulesChoice::Animates(Animates::On) => "animates on",
+            RulesChoice::Animates(Animates::Off) => "animates off",
+            RulesChoice::Animates(Animates::UnlessLowPower) => "animates unless low power",
         });
     }
-    assert!(seen.len() == 3 || cases < 1000, "answers reached: {seen:?}");
+    assert!(seen.len() == 11 || cases < 1000, "answers reached: {seen:?}");
     eprintln!(
         "engine rules: {cases} questions answered alike ({} answers)",
         seen.len()

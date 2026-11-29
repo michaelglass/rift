@@ -8602,55 +8602,234 @@ pub(crate) mod columns;
 pub(crate) fn engine_rules_question(
     question: rift_core::rules::RulesQuestion,
     host: &abi::RocHost,
-) -> abi::BoundarySelectRuleQuestion {
-    use abi::BoundaryMatchWireTag as K;
-    use rift_core::rules::{Match, MatchedOn, Observation, RulesQuestion};
-    let RulesQuestion::Select { candidates, observation } = question;
-    let candidates: Vec<_> = (candidates.iter())
-        .map(|candidate| match candidate {
-            Match::Unmatched => union!(
-                BoundaryMatchWire,
-                BoundaryMatchWirePayload.unmatched,
-                K::Unmatched
-            ),
-            Match::Matched { specificity, on } => union!(
-                BoundaryMatchWire,
-                BoundaryMatchWirePayload.matched(abi::BoundaryMatchedWire {
-                    specificity: *specificity as u64,
-                    on: match on {
-                        MatchedOn::Title => abi::BoundaryMatchedOnWire::Title,
-                        MatchedOn::Other => abi::BoundaryMatchedOnWire::Other,
+) -> abi::BoundaryRulesQuestion {
+    use abi::BoundaryRulesQuestionTag as Tag;
+    use rift_core::rules::{
+        Animated, Layout, Match, MatchedOn, Names, Observation, RuleMatch, RulesQuestion as Q,
+    };
+    match question {
+        Q::Select { candidates, observation } => {
+            use abi::BoundaryMatchWireTag as K;
+            let candidates: Vec<_> = (candidates.iter())
+                .map(|candidate| match candidate {
+                    Match::Unmatched => {
+                        union!(
+                            BoundaryMatchWire,
+                            BoundaryMatchWirePayload.unmatched,
+                            K::Unmatched
+                        )
+                    }
+                    Match::Matched { specificity, on } => union!(
+                        BoundaryMatchWire,
+                        BoundaryMatchWirePayload.matched(abi::BoundaryMatchedWire {
+                            specificity: *specificity as u64,
+                            on: match on {
+                                MatchedOn::Title => abi::BoundaryMatchedOnWire::Title,
+                                MatchedOn::Other => abi::BoundaryMatchedOnWire::Other,
+                            },
+                        }),
+                        K::Matched
+                    ),
+                })
+                .collect();
+            union!(
+                BoundaryRulesQuestion,
+                BoundaryRulesQuestionPayload.select(abi::BoundarySelectRuleQuestion {
+                    candidates: list(&candidates, host),
+                    observation: match observation {
+                        Observation::Discovery => abi::BoundaryObservationWire::Discovery,
+                        Observation::TitleChange => abi::BoundaryObservationWire::TitleChange,
                     },
                 }),
-                K::Matched
-            ),
-        })
-        .collect();
-    abi::BoundarySelectRuleQuestion {
-        candidates: list(&candidates, host),
-        observation: match observation {
-            Observation::Discovery => abi::BoundaryObservationWire::Discovery,
-            Observation::TitleChange => abi::BoundaryObservationWire::TitleChange,
-        },
+                Tag::Select
+            )
+        }
+        Q::Layout { candidates, default } => {
+            use abi::{BoundaryLayoutMatchWireTag as K, BoundaryLayoutSetWireTag as S};
+            let candidates: Vec<_> = (candidates.iter())
+                .map(|candidate| match candidate {
+                    RuleMatch::Unmatched => union!(
+                        BoundaryLayoutMatchWire,
+                        BoundaryLayoutMatchWirePayload.unmatched,
+                        K::Unmatched
+                    ),
+                    RuleMatch::Matched(layout) => union!(
+                        BoundaryLayoutMatchWire,
+                        BoundaryLayoutMatchWirePayload.matched(match layout {
+                            Layout::Unset => union!(
+                                BoundaryLayoutSetWire,
+                                BoundaryLayoutSetWirePayload.unset,
+                                S::Unset
+                            ),
+                            Layout::Set(mode) => union!(
+                                BoundaryLayoutSetWire,
+                                BoundaryLayoutSetWirePayload.set(mode_wire(*mode)),
+                                S::Set
+                            ),
+                        }),
+                        K::Matched
+                    ),
+                })
+                .collect();
+            union!(
+                BoundaryRulesQuestion,
+                BoundaryRulesQuestionPayload.layout(abi::BoundaryLayoutRulesQuestion {
+                    candidates: list(&candidates, host),
+                    default: mode_wire(default),
+                }),
+                Tag::Layout
+            )
+        }
+        Q::Display { candidates } => {
+            use abi::BoundaryDisplayMatchWireTag as K;
+            let candidates: Vec<_> = (candidates.iter())
+                .map(|candidate| match candidate {
+                    RuleMatch::Unmatched => union!(
+                        BoundaryDisplayMatchWire,
+                        BoundaryDisplayMatchWirePayload.unmatched,
+                        K::Unmatched
+                    ),
+                    RuleMatch::Matched(names) => union!(
+                        BoundaryDisplayMatchWire,
+                        BoundaryDisplayMatchWirePayload.matched(match names {
+                            Names::Displays => abi::BoundaryNamesWire::Displays,
+                            Names::Nothing => abi::BoundaryNamesWire::Nothing,
+                        }),
+                        K::Matched
+                    ),
+                })
+                .collect();
+            union!(
+                BoundaryRulesQuestion,
+                BoundaryRulesQuestionPayload.display(list(&candidates, host)),
+                Tag::Display
+            )
+        }
+        Q::Animate(animated) => {
+            use abi::{BoundaryAnimateSettingWireTag as A, BoundaryAnimatedWireTag as K};
+            let animated = match animated {
+                Animated::Scrolling(setting) => union!(
+                    BoundaryAnimatedWire,
+                    BoundaryAnimatedWirePayload.scrolling(match setting {
+                        None => union!(
+                            BoundaryAnimateSettingWire,
+                            BoundaryAnimateSettingWirePayload.unset,
+                            A::Unset
+                        ),
+                        Some(on) => union!(
+                            BoundaryAnimateSettingWire,
+                            BoundaryAnimateSettingWirePayload.set(on),
+                            A::Set
+                        ),
+                    }),
+                    K::Scrolling
+                ),
+                Animated::OtherLayout => union!(
+                    BoundaryAnimatedWire,
+                    BoundaryAnimatedWirePayload.other_layout,
+                    K::OtherLayout
+                ),
+                Animated::NoWorkspace => union!(
+                    BoundaryAnimatedWire,
+                    BoundaryAnimatedWirePayload.no_workspace,
+                    K::NoWorkspace
+                ),
+            };
+            union!(
+                BoundaryRulesQuestion,
+                BoundaryRulesQuestionPayload.animate(animated),
+                Tag::Animate
+            )
+        }
+        Q::Animates { animate, global } => union!(
+            BoundaryRulesQuestion,
+            BoundaryRulesQuestionPayload.animates(abi::BoundaryAnimatesQuestion {
+                animate: animate_wire(animate),
+                global,
+            }),
+            Tag::Animates
+        ),
+    }
+}
+
+fn animate_wire(animate: rift_core::rules::Animate) -> abi::BoundaryAnimateWire {
+    use abi::BoundaryAnimateWireTag as K;
+    match animate {
+        rift_core::rules::Animate::Layout(on) => {
+            union!(
+                BoundaryAnimateWire,
+                BoundaryAnimateWirePayload.layout(on),
+                K::Layout
+            )
+        }
+        rift_core::rules::Animate::Global => {
+            union!(BoundaryAnimateWire, BoundaryAnimateWirePayload.global, K::Global)
+        }
+    }
+}
+
+fn from_mode_wire(mode: abi::BoundaryModeWire) -> rift_core::mode_switch::Mode {
+    use rift_core::mode_switch::Mode;
+    match mode {
+        abi::BoundaryModeWire::Traditional => Mode::Traditional,
+        abi::BoundaryModeWire::Bsp => Mode::Bsp,
+        abi::BoundaryModeWire::Stack => Mode::Stack,
+        abi::BoundaryModeWire::MasterStack => Mode::MasterStack,
+        abi::BoundaryModeWire::Scrolling => Mode::Scrolling,
+        abi::BoundaryModeWire::Floating => Mode::Floating,
     }
 }
 
 pub(crate) fn engine_rules_choice(
-    choice: abi::BoundaryRuleSelectionWire,
+    choice: abi::BoundaryRulesChoice,
 ) -> rift_core::rules::RulesChoice {
-    use rift_core::rules::{Fallback, RulesChoice, Selection};
-    RulesChoice::Select(match choice.tag {
-        abi::BoundaryRuleSelectionWireTag::NoRule => Selection::NoRule,
-        abi::BoundaryRuleSelectionWireTag::Rule => {
-            // SAFETY: the tag says the payload is the selected rule.
-            let rule = unsafe { *choice.borrow_payload_rule_unchecked() };
-            Selection::Rule {
-                position: rule.position as usize,
-                fallback: match rule.fallback {
-                    abi::BoundaryFallbackWire::AsIs => Fallback::AsIs,
-                    abi::BoundaryFallbackWire::TitleIndependent => Fallback::TitleIndependent,
-                },
+    use abi::BoundaryRulesChoiceTag as Tag;
+    use rift_core::rules::{Animate, Animates, DisplayRule, Fallback, RulesChoice as C, Selection};
+    // SAFETY: each arm reads the payload its tag names; no payload holds anything refcounted.
+    unsafe {
+        match choice.tag {
+            Tag::Select => {
+                let w = *choice.borrow_payload_select_unchecked();
+                C::Select(match w.tag {
+                    abi::BoundaryRuleSelectionWireTag::NoRule => Selection::NoRule,
+                    abi::BoundaryRuleSelectionWireTag::Rule => {
+                        let rule = *w.borrow_payload_rule_unchecked();
+                        Selection::Rule {
+                            position: rule.position as usize,
+                            fallback: match rule.fallback {
+                                abi::BoundaryFallbackWire::AsIs => Fallback::AsIs,
+                                abi::BoundaryFallbackWire::TitleIndependent => {
+                                    Fallback::TitleIndependent
+                                }
+                            },
+                        }
+                    }
+                })
             }
+            Tag::Layout => C::Layout(from_mode_wire(*choice.borrow_payload_layout_unchecked())),
+            Tag::Display => {
+                let w = *choice.borrow_payload_display_unchecked();
+                C::Display(match w.tag {
+                    abi::BoundaryDisplayRuleWireTag::NoPreference => DisplayRule::NoPreference,
+                    abi::BoundaryDisplayRuleWireTag::Rule => {
+                        DisplayRule::Rule(*w.borrow_payload_rule_unchecked() as usize)
+                    }
+                })
+            }
+            Tag::Animate => {
+                let w = *choice.borrow_payload_animate_unchecked();
+                C::Animate(match w.tag {
+                    abi::BoundaryAnimateWireTag::Layout => {
+                        Animate::Layout(*w.borrow_payload_layout_unchecked())
+                    }
+                    abi::BoundaryAnimateWireTag::Global => Animate::Global,
+                })
+            }
+            Tag::Animates => C::Animates(match *choice.borrow_payload_animates_unchecked() {
+                abi::BoundaryAnimatesWire::On => Animates::On,
+                abi::BoundaryAnimatesWire::Off => Animates::Off,
+                abi::BoundaryAnimatesWire::UnlessLowPower => Animates::UnlessLowPower,
+            }),
         }
-    })
+    }
 }

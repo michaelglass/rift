@@ -6987,7 +6987,7 @@ impl Reactor {
         };
 
         let last_modes = &self.notification_manager.last_layout_modes_by_space;
-        let mut modes: Vec<(SpaceId, crate::common::config::LayoutMode)> =
+        let mut modes: Vec<(SpaceId, crate::layout_engine::SpaceLayout)> =
             Vec::with_capacity(self.space_state.screens.len());
         let mut changed = false;
 
@@ -7008,22 +7008,15 @@ impl Reactor {
             }
 
             let engine = &self.stores.layout.layout_engine;
-            // The input actor's cache takes a mode per Space: a Space showing no workspace routes
-            // no strip gestures, as the default (traditional) mode does.
-            let mut mode = match engine.active_layout_mode_at(self.stores.state.windows(), space) {
-                crate::layout_engine::SpaceLayout::Shows(mode) => mode,
-                crate::layout_engine::SpaceLayout::NoWorkspace => {
-                    crate::common::config::LayoutMode::Traditional
-                }
-            };
+            let mut mode = engine.active_layout_mode_at(self.stores.state.windows(), space);
             // This cache routes gesture candidates, not public layout mode. An
             // empty/fullscreen strip must still permit workspace navigation.
-            if mode == crate::common::config::LayoutMode::Scrolling &&
+            if mode == crate::layout_engine::SpaceLayout::Shows(crate::common::config::LayoutMode::Scrolling) &&
                 !engine.workspaces().reading(self.stores.state.windows()).active_layout_for_space(space).is_some_and(|(ws, layout)| {
                     matches!(&engine.workspaces()[ws].layout_system,
                         crate::layout_engine::LayoutSystemKind::Scrolling(system) if system.viewport_gesture_available(layout))
                 }) {
-                mode = crate::common::config::LayoutMode::Traditional;
+                mode = crate::layout_engine::SpaceLayout::Shows(crate::common::config::LayoutMode::Traditional);
             }
             if last_modes.get(&space).copied() != Some(mode) {
                 changed = true;

@@ -56,7 +56,7 @@ pub enum Request {
     KeyboardLayoutChanged(MissionControlSettings),
     ConfigUpdated(Config),
     /// Complete gesture routes for visible spaces with Rift management enabled.
-    LayoutModesChanged(Vec<(SpaceId, crate::common::config::LayoutMode)>),
+    LayoutModesChanged(Vec<(SpaceId, crate::layout_engine::SpaceLayout)>),
     SetLowPowerMode(bool),
     SetMissionControlActive(bool, Vec<CGRect>),
     ReleaseMissionControl,
@@ -188,7 +188,7 @@ struct State {
     pressed_keys: HashSet<KeyCode>,
     current_flags: CGEventFlags,
     screen_spaces: Vec<(CGRect, SpaceId)>,
-    layout_mode_by_space: HashMap<SpaceId, crate::common::config::LayoutMode>,
+    layout_mode_by_space: HashMap<SpaceId, crate::layout_engine::SpaceLayout>,
     mouse_features_enabled: bool,
     mouse_settings: DragDropSettings,
     captured_button: Option<crate::actor::drag::MouseButton>,
@@ -770,7 +770,15 @@ impl Input {
                     .filter_map(|&(frame, space)| {
                         // Missing routes are disabled or not ready, rather than
                         // candidates for the configured default layout.
-                        let mode = state.layout_mode_by_space.get(&space).copied()?;
+                        use crate::layout_engine::SpaceLayout;
+                        let mode = match state.layout_mode_by_space.get(&space).copied()? {
+                            SpaceLayout::Shows(mode) => mode,
+                            // A Space showing no workspace has no strip: its gestures route as
+                            // a non-strip Space's (workspace swipes only).
+                            SpaceLayout::NoWorkspace => {
+                                crate::common::config::LayoutMode::Traditional
+                            }
+                        };
                         Some((frame, space, mode))
                     })
                     .collect(),

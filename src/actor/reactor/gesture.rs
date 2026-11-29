@@ -1016,7 +1016,10 @@ mod tests {
         };
         assert_eq!(
             modes,
-            vec![(ctx.space, LayoutMode::Traditional)],
+            vec![(
+                ctx.space,
+                crate::layout_engine::SpaceLayout::Shows(LayoutMode::Traditional)
+            )],
             "empty strips must not acquire viewport strokes"
         );
         assert_eq!(

@@ -1320,6 +1320,66 @@ mod tests {
         assert_eq!(family.divergences(), 3);
     }
 
+    /// The configuration's other choices are the Roc core's too: another layout mode, and On
+    /// where Rust waits on low power, are what happen, counted (and On is finished without asking
+    /// the low-power fact); a display rule the facts cannot hold (one naming no displays) leaves
+    /// the Rust answer, counted.
+    #[test]
+    fn a_config_word_is_the_roc_cores() {
+        use rift_core::mode_switch::Mode;
+        use rift_core::rules::{
+            Animate, Animates, AnimatesAsk, DisplayAsk, DisplayRule, Layout, LayoutAsk, Names,
+            RuleMatch, RulesAsk, RulesChoice, finish_animates,
+        };
+
+        use super::{Family, Report, decided_under};
+        let family = Family::new();
+        fn decide<A: RulesAsk>(family: &Family, ask: &A, roc: RulesChoice) -> A::Answer {
+            let rust = ask.answer();
+            decided_under(
+                Report::Counted,
+                family,
+                "test",
+                &[],
+                &ask.question(),
+                rust,
+                &A::choice(rust),
+                Ok(roc),
+                |roc| ask.of(roc),
+            )
+        }
+        let layout = LayoutAsk {
+            candidates: vec![RuleMatch::Matched(Layout::Set(Mode::Bsp))],
+            default: Mode::Traditional,
+        };
+        assert_eq!(
+            decide(&family, &layout, RulesChoice::Layout(Mode::Scrolling)),
+            Mode::Scrolling
+        );
+        assert_eq!(family.divergences(), 1);
+        let animates = AnimatesAsk {
+            animate: Animate::Global,
+            global: true,
+        };
+        assert_eq!(animates.answer(), Animates::UnlessLowPower);
+        let word = decide(&family, &animates, RulesChoice::Animates(Animates::On));
+        assert_eq!(word, Animates::On, "Roc's On acts");
+        assert_eq!(family.divergences(), 2);
+        assert!(finish_animates(word, || panic!("low power asked on On")));
+        let display = DisplayAsk {
+            candidates: vec![
+                RuleMatch::Matched(Names::Displays),
+                RuleMatch::Matched(Names::Nothing),
+            ],
+        };
+        assert_eq!(
+            decide(&family, &display, RulesChoice::Display(DisplayRule::Rule(1))),
+            DisplayRule::Rule(0),
+            "a rule naming no displays: the Rust answer"
+        );
+        assert_eq!(family.divergences(), 3);
+    }
+
     use rift_core::focus::plain::Desktop;
     use rift_core::lifecycle::WorkspaceMode;
     use rift_core::plain::Fact;

@@ -286,18 +286,34 @@ pub fn workspace_layout<L: Copy>(rules: &[RuleMatch<Layout<L>>], default: L) -> 
 }
 
 /// No display preference.
-static NO_DISPLAY: Display = Display::Unset;
+pub static NO_DISPLAY: Display = Display::Unset;
+
+/// Whether a matching rule names displays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Names {
+    Displays,
+    Nothing,
+}
+
+/// A workspace's display preference, as the rule that gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayRule {
+    NoPreference,
+    /// The rule at `position` in configuration order.
+    Rule(usize),
+}
 
 /// A workspace's display preference: the last matching rule that names displays wins, else none.
-pub fn workspace_display<'a>(rules: &[RuleMatch<&'a Display>]) -> &'a Display {
+pub fn workspace_display(rules: &[RuleMatch<Names>]) -> DisplayRule {
     rules
         .iter()
+        .enumerate()
         .rev()
-        .find_map(|rule| match rule {
-            RuleMatch::Matched(display @ Display::Prefer(_)) => Some(*display),
-            RuleMatch::Matched(Display::Unset) | RuleMatch::Unmatched => None,
+        .find_map(|(position, rule)| match rule {
+            RuleMatch::Matched(Names::Displays) => Some(DisplayRule::Rule(position)),
+            RuleMatch::Matched(Names::Nothing) | RuleMatch::Unmatched => None,
         })
-        .unwrap_or(&NO_DISPLAY)
+        .unwrap_or(DisplayRule::NoPreference)
 }
 
 /// Whether a Space's layout animates by its own setting or by the global one.
@@ -324,37 +340,87 @@ pub fn animate(animated: Animated) -> Animate {
     }
 }
 
-/// Whether a camera move animates: a layout's own setting stands; the global one holds unless
-/// the machine is in low-power mode (asked only then).
-pub fn animates(animate: Animate, global: bool, low_power: impl FnOnce() -> bool) -> bool {
-    match animate {
-        Animate::Layout(on) => on,
-        Animate::Global => global && !low_power(),
+/// Whether a camera move animates, as far as it is decided without the low-power fact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Animates {
+    On,
+    Off,
+    /// The global setting is on: it holds unless the machine is in low-power mode.
+    UnlessLowPower,
+}
+
+/// A layout's own setting stands; the global one holds unless the machine is in low-power mode.
+pub fn animates_word(animate: Animate, global: bool) -> Animates {
+    match (animate, global) {
+        (Animate::Layout(true), _) => Animates::On,
+        (Animate::Layout(false), _) | (Animate::Global, false) => Animates::Off,
+        (Animate::Global, true) => Animates::UnlessLowPower,
     }
+}
+
+/// The word, finished with the low-power fact, asked only for [`Animates::UnlessLowPower`].
+pub fn finish_animates(word: Animates, low_power: impl FnOnce() -> bool) -> bool {
+    match word {
+        Animates::On => true,
+        Animates::Off => false,
+        Animates::UnlessLowPower => !low_power(),
+    }
+}
+
+/// Whether a camera move animates ([`animates_word`], finished with the low-power fact).
+pub fn animates(animate: Animate, global: bool, low_power: impl FnOnce() -> bool) -> bool {
+    finish_animates(animates_word(animate, global), low_power)
 }
 
 /// How much a grow or shrink command resizes by (a share of the layout); `ResizeWindowBy` names
 /// its own amount. A setting would be a feature (an upstream suggestion), so it is a constant.
 pub const RESIZE_STEP: f64 = 0.05;
 
-/// The configuration's choices, as a question (the wire form a Roc core answers).
+/// The configuration's choices, as a question (the wire form a Roc core answers): layout modes
+/// as the mode switch's [`crate::mode_switch::Mode`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RulesQuestion {
     Select {
         candidates: Vec<Match>,
         observation: Observation,
     },
+    Layout {
+        candidates: Vec<RuleMatch<Layout<crate::mode_switch::Mode>>>,
+        default: crate::mode_switch::Mode,
+    },
+    Display {
+        candidates: Vec<RuleMatch<Names>>,
+    },
+    Animate(Animated),
+    Animates {
+        animate: Animate,
+        global: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RulesChoice {
     Select(Selection),
+    Layout(crate::mode_switch::Mode),
+    Display(DisplayRule),
+    Animate(Animate),
+    Animates(Animates),
 }
 
 pub fn choose_rules(question: RulesQuestion) -> RulesChoice {
     match question {
         RulesQuestion::Select { candidates, observation } => {
             RulesChoice::Select(select(&candidates, observation))
+        }
+        RulesQuestion::Layout { candidates, default } => {
+            RulesChoice::Layout(workspace_layout(&candidates, default))
+        }
+        RulesQuestion::Display { candidates } => {
+            RulesChoice::Display(workspace_display(&candidates))
+        }
+        RulesQuestion::Animate(animated) => RulesChoice::Animate(animate(animated)),
+        RulesQuestion::Animates { animate, global } => {
+            RulesChoice::Animates(animates_word(animate, global))
         }
     }
 }
@@ -392,13 +458,127 @@ impl RulesAsk for SelectAsk {
 
     /// A selection the facts can hold: no rule, or a matching one.
     fn of(&self, choice: RulesChoice) -> Option<Selection> {
-        let RulesChoice::Select(selection) = choice;
+        let RulesChoice::Select(selection) = choice else {
+            return None;
+        };
         match selection {
             Selection::NoRule => Some(selection),
             Selection::Rule { position, .. } => {
                 matches!(self.candidates.get(position), Some(Match::Matched { .. }))
                     .then_some(selection)
             }
+        }
+    }
+}
+
+/// [`workspace_layout`]'s facts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutAsk {
+    pub candidates: Vec<RuleMatch<Layout<crate::mode_switch::Mode>>>,
+    pub default: crate::mode_switch::Mode,
+}
+
+impl RulesAsk for LayoutAsk {
+    type Answer = crate::mode_switch::Mode;
+
+    fn answer(&self) -> Self::Answer { workspace_layout(&self.candidates, self.default) }
+
+    fn question(&self) -> RulesQuestion {
+        RulesQuestion::Layout {
+            candidates: self.candidates.clone(),
+            default: self.default,
+        }
+    }
+
+    fn choice(answer: Self::Answer) -> RulesChoice { RulesChoice::Layout(answer) }
+
+    fn of(&self, choice: RulesChoice) -> Option<Self::Answer> {
+        match choice {
+            RulesChoice::Layout(mode) => Some(mode),
+            _ => None,
+        }
+    }
+}
+
+/// [`workspace_display`]'s facts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayAsk {
+    pub candidates: Vec<RuleMatch<Names>>,
+}
+
+impl RulesAsk for DisplayAsk {
+    type Answer = DisplayRule;
+
+    fn answer(&self) -> Self::Answer { workspace_display(&self.candidates) }
+
+    fn question(&self) -> RulesQuestion {
+        RulesQuestion::Display {
+            candidates: self.candidates.clone(),
+        }
+    }
+
+    fn choice(answer: Self::Answer) -> RulesChoice { RulesChoice::Display(answer) }
+
+    /// No preference, or a matching rule that names displays.
+    fn of(&self, choice: RulesChoice) -> Option<Self::Answer> {
+        match choice {
+            RulesChoice::Display(DisplayRule::NoPreference) => Some(DisplayRule::NoPreference),
+            RulesChoice::Display(DisplayRule::Rule(position)) => matches!(
+                self.candidates.get(position),
+                Some(RuleMatch::Matched(Names::Displays))
+            )
+            .then_some(DisplayRule::Rule(position)),
+            _ => None,
+        }
+    }
+}
+
+/// [`animate`]'s facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnimateAsk(pub Animated);
+
+impl RulesAsk for AnimateAsk {
+    type Answer = Animate;
+
+    fn answer(&self) -> Self::Answer { animate(self.0) }
+
+    fn question(&self) -> RulesQuestion { RulesQuestion::Animate(self.0) }
+
+    fn choice(answer: Self::Answer) -> RulesChoice { RulesChoice::Animate(answer) }
+
+    fn of(&self, choice: RulesChoice) -> Option<Self::Answer> {
+        match choice {
+            RulesChoice::Animate(animate) => Some(animate),
+            _ => None,
+        }
+    }
+}
+
+/// [`animates_word`]'s facts (the low-power fact is not one: it is asked after, if at all).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnimatesAsk {
+    pub animate: Animate,
+    pub global: bool,
+}
+
+impl RulesAsk for AnimatesAsk {
+    type Answer = Animates;
+
+    fn answer(&self) -> Self::Answer { animates_word(self.animate, self.global) }
+
+    fn question(&self) -> RulesQuestion {
+        RulesQuestion::Animates {
+            animate: self.animate,
+            global: self.global,
+        }
+    }
+
+    fn choice(answer: Self::Answer) -> RulesChoice { RulesChoice::Animates(answer) }
+
+    fn of(&self, choice: RulesChoice) -> Option<Self::Answer> {
+        match choice {
+            RulesChoice::Animates(word) => Some(word),
+            _ => None,
         }
     }
 }
@@ -538,17 +718,23 @@ mod tests {
             2
         );
         assert_eq!(workspace_layout(&[Unmatched::<Layout<u8>>], 9), 9);
-        let left = Display::parse(Some(vec!["left".into()]));
-        let right = Display::parse(Some(vec!["right".into()]));
         assert_eq!(
-            workspace_display(&[Matched(&left), Matched(&right), Unmatched]),
-            &right
+            workspace_display(&[
+                Matched(Names::Displays),
+                Matched(Names::Displays),
+                Unmatched
+            ]),
+            DisplayRule::Rule(1)
         );
         assert_eq!(
-            workspace_display(&[Matched(&left), Matched(&Display::Unset)]),
-            &left
+            workspace_display(&[Matched(Names::Displays), Matched(Names::Nothing)]),
+            DisplayRule::Rule(0)
         );
-        assert_eq!(workspace_display(&[Unmatched]), &Display::Unset);
+        assert_eq!(workspace_display(&[Unmatched]), DisplayRule::NoPreference);
+        assert_eq!(animates_word(Animate::Layout(true), false), Animates::On);
+        assert_eq!(animates_word(Animate::Layout(false), true), Animates::Off);
+        assert_eq!(animates_word(Animate::Global, false), Animates::Off);
+        assert_eq!(animates_word(Animate::Global, true), Animates::UnlessLowPower);
         assert_eq!(animate(Animated::Scrolling(None)), Animate::Layout(true));
         assert_eq!(animate(Animated::Scrolling(Some(false))), Animate::Layout(false));
         assert_eq!(animate(Animated::OtherLayout), Animate::Global);

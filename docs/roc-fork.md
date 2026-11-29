@@ -2052,10 +2052,19 @@ the facts cannot hold leaves the Rust answer, counted. Differential at 20,000; p
   no workspace to traditional explicitly. A tile drop finds the shown layout first, so its
   arrangement never sees no workspace.
 - Plain reads, left as they are: `set_layout_settings`' equality guard.
-- roc-lang/roc#13569 cited at `SelectRuleQuestion` (the rules entry takes it directly until #13569
-  is fixed or a second rules question makes the wire a union, C3-2).
+- roc-lang/roc#13569 cited at `SelectRuleQuestion` (the rules entry took it directly until a
+  second rules question made the wire a union: removed in C3-2).
 - Plants 9/9; two first survived (the drop's no-workspace arm: unobservable, now unrepresentable;
   low power: an OS read, now a core function under test).
+
+**C3-2 (2026-11-29): settings interpretation decided in Roc.** The rules wire is a union: select,
+layout (`LayoutAsk`), display (`DisplayAsk`; `workspace_display` answers the winning rule's
+position, the store resolves it), animate (`AnimateAsk`), animates (`AnimatesAsk`:
+`Animates::{On, Off, UnlessLowPower}`, the OS asked for low power only on the last, then
+`finish_animates`). roc#13569's workaround removed. The input actor's cache holds `SpaceLayout`;
+the gesture routes name why no workspace routes as non-strip. Differential at 20,000 (11
+answers); policy test `a_config_word_is_the_roc_cores`. Plants 8/8 (one rewritten). With C3-2,
+C3 is done.
 
 ### Follow-ups (named, not scheduled)
 
@@ -2094,7 +2103,7 @@ the facts cannot hold leaves the Rust answer, counted. Differential at 20,000; p
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: config C3-2 (workspace_layout, workspace_display and animate decided in Roc; the rules wire a union, #13569's workaround removed), then C4.
+- Next: config C4 (applying a rule's outcome: apply_app_rule_outcome/resize, the assignment's context fallback and persistence match, rehomed placed_by; AppRuleEffects typed), then the persistence slice's shape.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

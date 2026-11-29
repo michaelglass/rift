@@ -1317,10 +1317,6 @@ Boundary := [].{
 	ObservationWire := [Discovery, TitleChange]
 
 	## Every configured app rule in configuration order (the order is the tie-break).
-	##
-	## The rules wire's question, taken by the entry directly: a one-tag union of it would carry
-	## a `List`, which the glue mis-describes (roc-lang/roc#13569, open). It becomes the union's
-	## first tag once #13569 is fixed or a second kind of rules question joins it (config C3).
 	SelectRuleQuestion := { candidates : List(MatchWire), observation : ObservationWire }
 
 	FallbackWire := [AsIs, TitleIndependent]
@@ -1328,6 +1324,37 @@ Boundary := [].{
 	SelectedRuleWire := { position : U64, fallback : FallbackWire }
 
 	RuleSelectionWire := [NoRule, Rule(SelectedRuleWire)]
+
+	LayoutSetWire := [Unset, Set(ModeWire)]
+
+	## One workspace layout rule against a workspace, with the layout it sets.
+	LayoutMatchWire := [Unmatched, Matched(LayoutSetWire)]
+
+	## Every workspace layout rule in configuration order, and the configured default.
+	LayoutRulesQuestion := { candidates : List(LayoutMatchWire), default : ModeWire }
+
+	NamesWire := [Displays, Nothing]
+
+	DisplayMatchWire := [Unmatched, Matched(NamesWire)]
+
+	## The rule (by its position in configuration order) that gives a workspace's displays.
+	DisplayRuleWire := [NoPreference, Rule(U64)]
+
+	AnimateSettingWire := [Unset, Set(Bool)]
+
+	AnimatedWire := [Scrolling(AnimateSettingWire), OtherLayout, NoWorkspace]
+
+	AnimateWire := [Layout(Bool), Global]
+
+	## `global`: the global animate setting (the low-power fact is asked after, if at all).
+	AnimatesQuestion := { animate : AnimateWire, global : Bool }
+
+	AnimatesWire := [On, Off, UnlessLowPower]
+
+	## One of the configuration's choices.
+	RulesQuestion := [Select(SelectRuleQuestion), Layout(LayoutRulesQuestion), Display(List(DisplayMatchWire)), Animate(AnimatedWire), Animates(AnimatesQuestion)]
+
+	RulesChoice := [Select(RuleSelectionWire), Layout(ModeWire), Display(DisplayRuleWire), Animate(AnimateWire), Animates(AnimatesWire)]
 
 	RemovalAssignmentWire := [Known, Unknown]
 

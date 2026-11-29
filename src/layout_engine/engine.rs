@@ -1311,7 +1311,7 @@ impl LayoutEngine {
                 _ => Animated::OtherLayout,
             },
         };
-        rift_core::rules::animate(animated)
+        Self::configuring(&rift_core::rules::AnimateAsk(animated))
     }
 
     fn active_floating_windows_in_workspace(
@@ -5100,7 +5100,7 @@ struct At {
 
 /// What a Space shows, as a layout mode reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SpaceLayout {
+pub enum SpaceLayout {
     Shows(LayoutMode),
     NoWorkspace,
 }
@@ -5242,7 +5242,8 @@ fn laid(
 }
 
 /// The config's layout mode, as the core reads it.
-fn core_mode(mode: LayoutMode) -> rift_core::mode_switch::Mode {
+/// A layout mode as the core's word (and back, [`layout_mode`]).
+pub(crate) fn core_mode(mode: LayoutMode) -> rift_core::mode_switch::Mode {
     use rift_core::mode_switch::Mode;
     match mode {
         LayoutMode::Traditional => Mode::Traditional,
@@ -5251,6 +5252,18 @@ fn core_mode(mode: LayoutMode) -> rift_core::mode_switch::Mode {
         LayoutMode::MasterStack => Mode::MasterStack,
         LayoutMode::Scrolling => Mode::Scrolling,
         LayoutMode::Floating => Mode::Floating,
+    }
+}
+
+pub(crate) fn layout_mode(mode: rift_core::mode_switch::Mode) -> LayoutMode {
+    use rift_core::mode_switch::Mode;
+    match mode {
+        Mode::Traditional => LayoutMode::Traditional,
+        Mode::Bsp => LayoutMode::Bsp,
+        Mode::Stack => LayoutMode::Stack,
+        Mode::MasterStack => LayoutMode::MasterStack,
+        Mode::Scrolling => LayoutMode::Scrolling,
+        Mode::Floating => LayoutMode::Floating,
     }
 }
 

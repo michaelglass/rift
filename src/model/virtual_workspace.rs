@@ -2472,15 +2472,31 @@ impl WorkspaceStore {
 
     /// The workspace's layout mode: the last matching rule that sets one, else the default.
     pub(crate) fn resolve_layout_mode_for_workspace(&self, index: usize, name: &str) -> LayoutMode {
-        rift_core::rules::workspace_layout(
-            &self.rule_matches(index, name, |rule| rule.layout),
-            self.layout_settings.mode,
-        )
+        use rift_core::rules::{Layout, LayoutAsk};
+
+        use crate::layout_engine::engine::{core_mode, layout_mode};
+        let candidates = self.rule_matches(index, name, |rule| match rule.layout {
+            Layout::Set(mode) => Layout::Set(core_mode(mode)),
+            Layout::Unset => Layout::Unset,
+        });
+        let ask = LayoutAsk {
+            candidates,
+            default: core_mode(self.layout_settings.mode),
+        };
+        layout_mode(crate::layout_engine::LayoutEngine::configuring(&ask))
     }
 
     /// The workspace's display preference: the last matching rule that names displays, else none.
     pub(crate) fn workspace_display(&self, index: usize, name: &str) -> &rift_core::rules::Display {
-        rift_core::rules::workspace_display(&self.rule_matches(index, name, |rule| &rule.display))
+        use rift_core::rules::{Display, DisplayAsk, DisplayRule, Names};
+        let candidates = self.rule_matches(index, name, |rule| match rule.display {
+            Display::Prefer(_) => Names::Displays,
+            Display::Unset => Names::Nothing,
+        });
+        match crate::layout_engine::LayoutEngine::configuring(&DisplayAsk { candidates }) {
+            DisplayRule::NoPreference => &rift_core::rules::NO_DISPLAY,
+            DisplayRule::Rule(position) => &self.rules[position].display,
+        }
     }
 
     /// Moves `old_space`'s workspaces onto `new_space` and returns the workspaces that were
