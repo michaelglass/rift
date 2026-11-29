@@ -79,7 +79,7 @@ pub fn handle_command_layout(
             | LayoutCommand::ConsumeOrExpelWindow(_)
     ) && let Some(space) = command_space
         && layout.layout_engine.active_layout_mode_at(state.windows(), space)
-            == crate::common::config::LayoutMode::Floating
+            == crate::layout_engine::SpaceLayout::Shows(crate::common::config::LayoutMode::Floating)
     {
         store_current_floating_positions(state, layout, space);
     }
@@ -188,7 +188,7 @@ pub fn handle_command_layout(
     let held_camera = response.layout_space.or(command_space).filter(|&space| {
         is_resize
             && layout.layout_engine.active_layout_mode_at(state.windows(), space)
-                == config::LayoutMode::Scrolling
+                == crate::layout_engine::SpaceLayout::Shows(config::LayoutMode::Scrolling)
     });
     let mut outcome = match (needs_arrange, held_camera) {
         (true, Some(space)) => EventOutcome::layout_changed().holding_the_camera_on(space),
@@ -255,7 +255,7 @@ fn current_floating_positions(
     space: SpaceId,
 ) -> Vec<(WindowId, objc2_core_foundation::CGRect)> {
     let floats_by_layout = layout.layout_engine.active_layout_mode_at(state.windows(), space)
-        == crate::common::config::LayoutMode::Floating;
+        == crate::layout_engine::SpaceLayout::Shows(crate::common::config::LayoutMode::Floating);
     layout
         .layout_engine
         .workspaces()

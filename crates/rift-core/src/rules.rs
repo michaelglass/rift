@@ -264,6 +264,79 @@ pub fn select(candidates: &[Match], observation: Observation) -> Selection {
     }
 }
 
+/// One workspace layout rule against a workspace (selector matched at the boundary), carrying
+/// what it sets; the rules cross in configuration order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleMatch<T> {
+    Unmatched,
+    Matched(T),
+}
+
+/// A workspace's layout mode: the last matching rule that sets one wins (later rules override
+/// earlier ones), else the configured default.
+pub fn workspace_layout<L: Copy>(rules: &[RuleMatch<Layout<L>>], default: L) -> L {
+    rules
+        .iter()
+        .rev()
+        .find_map(|rule| match rule {
+            RuleMatch::Matched(Layout::Set(layout)) => Some(*layout),
+            RuleMatch::Matched(Layout::Unset) | RuleMatch::Unmatched => None,
+        })
+        .unwrap_or(default)
+}
+
+/// No display preference.
+static NO_DISPLAY: Display = Display::Unset;
+
+/// A workspace's display preference: the last matching rule that names displays wins, else none.
+pub fn workspace_display<'a>(rules: &[RuleMatch<&'a Display>]) -> &'a Display {
+    rules
+        .iter()
+        .rev()
+        .find_map(|rule| match rule {
+            RuleMatch::Matched(display @ Display::Prefer(_)) => Some(*display),
+            RuleMatch::Matched(Display::Unset) | RuleMatch::Unmatched => None,
+        })
+        .unwrap_or(&NO_DISPLAY)
+}
+
+/// Whether a Space's layout animates by its own setting or by the global one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Animate {
+    /// A scrolling layout animates by its own setting (on unless set off).
+    Layout(bool),
+    Global,
+}
+
+/// What the animation reads of a Space: a scrolling layout with its `animate` setting (unset,
+/// on), another layout, or no workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Animated {
+    Scrolling(Option<bool>),
+    OtherLayout,
+    NoWorkspace,
+}
+
+pub fn animate(animated: Animated) -> Animate {
+    match animated {
+        Animated::Scrolling(setting) => Animate::Layout(setting.unwrap_or(true)),
+        Animated::OtherLayout | Animated::NoWorkspace => Animate::Global,
+    }
+}
+
+/// Whether a camera move animates: a layout's own setting stands; the global one holds unless
+/// the machine is in low-power mode (asked only then).
+pub fn animates(animate: Animate, global: bool, low_power: impl FnOnce() -> bool) -> bool {
+    match animate {
+        Animate::Layout(on) => on,
+        Animate::Global => global && !low_power(),
+    }
+}
+
+/// How much a grow or shrink command resizes by (a share of the layout); `ResizeWindowBy` names
+/// its own amount. A setting would be a feature (an upstream suggestion), so it is a constant.
+pub const RESIZE_STEP: f64 = 0.05;
+
 /// The configuration's choices, as a question (the wire form a Roc core answers).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RulesQuestion {
@@ -440,5 +513,60 @@ mod tests {
         );
         assert_eq!(ask.of(rule(0)), None, "an unmatched rule");
         assert_eq!(ask.of(rule(5)), None, "no such rule");
+    }
+
+    #[test]
+    fn the_last_matching_rule_that_sets_one_wins() {
+        use RuleMatch::*;
+        assert_eq!(workspace_layout::<u8>(&[], 9), 9);
+        assert_eq!(
+            workspace_layout(
+                &[Matched(Layout::Set(1u8)), Unmatched, Matched(Layout::Unset)],
+                9
+            ),
+            1
+        );
+        assert_eq!(
+            workspace_layout(
+                &[
+                    Matched(Layout::Set(1u8)),
+                    Matched(Layout::Set(2)),
+                    Unmatched
+                ],
+                9
+            ),
+            2
+        );
+        assert_eq!(workspace_layout(&[Unmatched::<Layout<u8>>], 9), 9);
+        let left = Display::parse(Some(vec!["left".into()]));
+        let right = Display::parse(Some(vec!["right".into()]));
+        assert_eq!(
+            workspace_display(&[Matched(&left), Matched(&right), Unmatched]),
+            &right
+        );
+        assert_eq!(
+            workspace_display(&[Matched(&left), Matched(&Display::Unset)]),
+            &left
+        );
+        assert_eq!(workspace_display(&[Unmatched]), &Display::Unset);
+        assert_eq!(animate(Animated::Scrolling(None)), Animate::Layout(true));
+        assert_eq!(animate(Animated::Scrolling(Some(false))), Animate::Layout(false));
+        assert_eq!(animate(Animated::OtherLayout), Animate::Global);
+        assert_eq!(animate(Animated::NoWorkspace), Animate::Global);
+        let never = || -> bool { panic!("low power asked") };
+        assert!(
+            animates(Animate::Layout(true), false, never),
+            "its own setting, low power unasked"
+        );
+        assert!(!animates(Animate::Layout(false), true, never));
+        assert!(animates(Animate::Global, true, || false));
+        assert!(
+            !animates(Animate::Global, true, || true),
+            "low power turns the global one off"
+        );
+        assert!(
+            !animates(Animate::Global, false, never),
+            "off: low power unasked"
+        );
     }
 }

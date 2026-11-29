@@ -11404,7 +11404,7 @@ fn authoritative_display_membership_round_trip_preserves_ordered_stack() {
                     .layout
                     .layout_engine
                     .active_layout_mode_at(reactor.stores.state.windows(), origin),
-                LayoutMode::Bsp
+                crate::layout_engine::SpaceLayout::Shows(LayoutMode::Bsp)
             );
             assert!(
                 stacks(&tree).is_empty(),

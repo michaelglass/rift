@@ -331,15 +331,16 @@ impl LayoutEngine {
         windows: Windows<'_>,
         request: crate::layout_engine::WindowDropRequest,
     ) -> bool {
-        match Self::dropping(&self.drop_arrangement(windows, request.space)) {
-            DropEdit::Refused => return false,
-            DropEdit::Edit => {}
-        }
+        // A Space with no shown layout has no tile to drop onto.
         let Some((workspace, layout)) =
             self.workspaces.reading(windows).active_layout_for_space(request.space)
         else {
             return false;
         };
+        match Self::dropping(&self.drop_arrangement(workspace)) {
+            DropEdit::Refused => return false,
+            DropEdit::Edit => {}
+        }
         self.forget_native_layout_for_window_id(request.source);
         self.native.step(MemoryEvent::Forgotten(workspace));
         self.workspaces[workspace]
@@ -584,9 +585,9 @@ impl LayoutEngine {
         rust
     }
 
-    /// The layout family a tile drop on `space` reads: its shown workspace's layout mode.
-    fn drop_arrangement(&self, windows: Windows<'_>, space: SpaceId) -> Arrangement {
-        match self.active_layout_mode_at(windows, space) {
+    /// The layout family a tile drop onto `workspace` (the one its Space shows) reads.
+    fn drop_arrangement(&self, workspace: VirtualWorkspaceId) -> Arrangement {
+        match self.workspaces[workspace].layout_mode() {
             LayoutMode::Floating => Arrangement::Floating,
             _ => Arrangement::Tiled,
         }
@@ -751,7 +752,9 @@ impl LayoutEngine {
         space: SpaceId,
         source: WindowId,
     ) -> Vec<WindowId> {
-        if self.active_layout_mode_at(windows, space) == LayoutMode::Floating {
+        if self.active_layout_mode_at(windows, space)
+            == crate::layout_engine::SpaceLayout::Shows(LayoutMode::Floating)
+        {
             return Vec::new();
         }
         let Some((workspace, layout)) =
@@ -1268,12 +1271,17 @@ impl LayoutEngine {
         }
     }
 
-    pub(crate) fn active_layout_mode_at(&self, windows: Windows<'_>, space: SpaceId) -> LayoutMode {
-        self.workspaces
-            .reading(windows)
-            .active_workspace(space)
-            .map(|id| self.workspaces[id].layout_mode())
-            .unwrap_or_default()
+    /// What `space` shows: its active workspace's layout mode, or no workspace (never read as a
+    /// default mode).
+    pub(crate) fn active_layout_mode_at(
+        &self,
+        windows: Windows<'_>,
+        space: SpaceId,
+    ) -> SpaceLayout {
+        match self.workspaces.reading(windows).active_workspace(space) {
+            Some(id) => SpaceLayout::Shows(self.workspaces[id].layout_mode()),
+            None => SpaceLayout::NoWorkspace,
+        }
     }
 
     pub(crate) fn focus_changes_geometry(&self, windows: Windows<'_>, space: SpaceId) -> bool {
@@ -1292,17 +1300,18 @@ impl LayoutEngine {
         &self,
         windows: Windows<'_>,
         space: SpaceId,
-    ) -> Option<bool> {
-        if let Some(ws_id) = self.workspaces.reading(windows).active_workspace(space) {
-            match &self.workspaces[ws_id].layout_system {
+    ) -> rift_core::rules::Animate {
+        use rift_core::rules::Animated;
+        let animated = match self.workspaces.reading(windows).active_workspace(space) {
+            None => Animated::NoWorkspace,
+            Some(ws_id) => match &self.workspaces[ws_id].layout_system {
                 LayoutSystemKind::Scrolling(_) => {
-                    Some(self.layout_settings.scrolling.animate.unwrap_or(true))
+                    Animated::Scrolling(self.layout_settings.scrolling.animate)
                 }
-                _ => None,
-            }
-        } else {
-            None
-        }
+                _ => Animated::OtherLayout,
+            },
+        };
+        rift_core::rules::animate(animated)
     }
 
     fn active_floating_windows_in_workspace(
@@ -3415,10 +3424,10 @@ impl LayoutEngine {
                 )
             }
             LayoutCommand::ResizeWindowGrow(orientation) => {
-                self.resize(focus, place, 0.05, orientation)
+                self.resize(focus, place, rift_core::rules::RESIZE_STEP, orientation)
             }
             LayoutCommand::ResizeWindowShrink(orientation) => {
-                self.resize(focus, place, -0.05, orientation)
+                self.resize(focus, place, -rift_core::rules::RESIZE_STEP, orientation)
             }
             LayoutCommand::ResizeWindowBy { amount } => {
                 self.resize(focus, place, amount.get(), ResizeOrientation::Horizontal)
@@ -5089,6 +5098,13 @@ struct At {
     layout: LayoutId,
 }
 
+/// What a Space shows, as a layout mode reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpaceLayout {
+    Shows(LayoutMode),
+    NoWorkspace,
+}
+
 /// A layout system's mode, as the core reads it: read off the system itself, so a route that
 /// names a mode names the system the engine then matches on.
 fn system_mode(system: &LayoutSystemKind) -> rift_core::mode_switch::Mode {
@@ -6507,11 +6523,8 @@ mod tests {
                 override_,
                 "{mode:?}"
             );
-            assert_eq!(
-                engine.drop_arrangement(store.view(), space),
-                arrangement,
-                "{mode:?}"
-            );
+            let shown = engine.workspaces.reading(store.view()).active_workspace(space).unwrap();
+            assert_eq!(engine.drop_arrangement(shown), arrangement, "{mode:?}");
         }
     }
 

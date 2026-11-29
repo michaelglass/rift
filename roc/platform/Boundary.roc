@@ -1317,6 +1317,10 @@ Boundary := [].{
 	ObservationWire := [Discovery, TitleChange]
 
 	## Every configured app rule in configuration order (the order is the tie-break).
+	##
+	## The rules wire's question, taken by the entry directly: a one-tag union of it would carry
+	## a `List`, which the glue mis-describes (roc-lang/roc#13569, open). It becomes the union's
+	## first tag once #13569 is fixed or a second kind of rules question joins it (config C3).
 	SelectRuleQuestion := { candidates : List(MatchWire), observation : ObservationWire }
 
 	FallbackWire := [AsIs, TitleIndependent]

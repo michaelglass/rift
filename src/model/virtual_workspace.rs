@@ -1646,9 +1646,7 @@ impl<'a> Workspaces<'a> {
                     || workspace.home.placed_by() == Some(PlacedBy::User)
                     || workspace.rule_standing == RuleStanding::Overridden
                     || workspace.home.space().is_some_and(|home| home != on)
-                    || self
-                        .matching_rules(index, &workspace.name)
-                        .any(|rule| rule.display.preferences().is_some());
+                    || self.workspace_display(index, &workspace.name).preferences().is_some();
                 Some(fixed.then_some(owner))
             })
             .collect();
@@ -1799,9 +1797,7 @@ impl<'a> Workspaces<'a> {
         let store = self.store;
         order.iter().filter_map(move |&(id, on)| {
             let index = self.workspace_index(on, id)?;
-            let display = store
-                .matching_rules(index, &store[id].name)
-                .find_map(|rule| rule.display.preferences())?;
+            let display = store.workspace_display(index, &store[id].name).preferences()?;
             Some((id, display))
         })
     }
@@ -2384,10 +2380,8 @@ impl WorkspaceStore {
             let pins: Vec<_> = (0..count)
                 .map(|index| {
                     let name = self.settings.workspace_name(index);
-                    let space = self
-                        .matching_rules(index, &name)
-                        .find_map(|rule| rule.display.preferences())
-                        .and_then(&rule_space)?;
+                    let space =
+                        self.workspace_display(index, &name).preferences().and_then(&rule_space)?;
                     spaces.iter().position(|candidate| *candidate == space)
                 })
                 .collect();
@@ -2459,21 +2453,34 @@ impl WorkspaceStore {
     }
 
     /// Resolve each property independently, with the last matching rule winning.
-    pub(crate) fn matching_rules<'a>(
+    /// Each workspace layout rule against the workspace at `index` named `name`, in configuration
+    /// order, carrying what `of` reads of it.
+    fn rule_matches<'a, T>(
         &'a self,
         index: usize,
-        name: &'a str,
-    ) -> impl Iterator<Item = &'a WorkspaceRule> {
-        self.rules
-            .iter()
-            .rev()
-            .filter(move |rule| selector_matches(&rule.workspace, index, name))
+        name: &str,
+        of: impl Fn(&'a WorkspaceRule) -> T,
+    ) -> Vec<rift_core::rules::RuleMatch<T>> {
+        use rift_core::rules::RuleMatch;
+        (self.rules.iter())
+            .map(|rule| match selector_matches(&rule.workspace, index, name) {
+                true => RuleMatch::Matched(of(rule)),
+                false => RuleMatch::Unmatched,
+            })
+            .collect()
     }
 
+    /// The workspace's layout mode: the last matching rule that sets one, else the default.
     pub(crate) fn resolve_layout_mode_for_workspace(&self, index: usize, name: &str) -> LayoutMode {
-        self.matching_rules(index, name)
-            .find_map(|rule| rule.layout.set())
-            .unwrap_or(self.layout_settings.mode)
+        rift_core::rules::workspace_layout(
+            &self.rule_matches(index, name, |rule| rule.layout),
+            self.layout_settings.mode,
+        )
+    }
+
+    /// The workspace's display preference: the last matching rule that names displays, else none.
+    pub(crate) fn workspace_display(&self, index: usize, name: &str) -> &rift_core::rules::Display {
+        rift_core::rules::workspace_display(&self.rule_matches(index, name, |rule| &rule.display))
     }
 
     /// Moves `old_space`'s workspaces onto `new_space` and returns the workspaces that were

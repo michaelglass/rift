@@ -421,7 +421,7 @@ impl LayoutManager {
                 .layout
                 .layout_engine
                 .active_layout_mode_at(reactor.stores.state.windows(), space)
-                == LayoutMode::Scrolling
+                == crate::layout_engine::SpaceLayout::Shows(LayoutMode::Scrolling)
                 && let Some(bounds) =
                     ScrollingDisplayBounds::for_screen(frame, all_screen_frames.iter().copied())
             {
@@ -537,7 +537,7 @@ impl LayoutManager {
                     .layout
                     .layout_engine
                     .active_layout_mode_at(reactor.stores.state.windows(), space)
-                    == LayoutMode::Scrolling
+                    == crate::layout_engine::SpaceLayout::Shows(LayoutMode::Scrolling)
                 && let Some((_, frame)) = desired.frames().iter().find(|(wid, _)| *wid == window)
             {
                 reactor.workspace_switch_manager.owed_warp = None;

@@ -9,11 +9,11 @@ pub(crate) mod workspaces;
 pub(crate) use core_geometry::{
     Shadow, cg_rect, core_gaps, core_rect, layout_divergences, layout_shadows,
 };
-pub(crate) use engine::WindowLayoutInfo;
 pub use engine::{
     EventResponse, LayoutCommand, LayoutEngine, LayoutEvent, LayoutEventOutcome, ResolvedWindow,
     RestoreReport, RestoreRequest, RestoreScope, RestoreSource, StartingLayout,
 };
+pub(crate) use engine::{SpaceLayout, WindowLayoutInfo};
 pub(crate) use floating::FloatingManager;
 pub use graph::{Direction, LayoutKind, Orientation, ResizeOrientation};
 

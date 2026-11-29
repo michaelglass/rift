@@ -4556,7 +4556,9 @@ impl Reactor {
                 })
                 && !engine.is_window_floating(window)
                 && engine.active_layout_mode_at(self.stores.state.windows(), target)
-                    != crate::common::config::LayoutMode::Floating;
+                    != crate::layout_engine::SpaceLayout::Shows(
+                        crate::common::config::LayoutMode::Floating,
+                    );
         if tiled_there
             // Move directly into the destination tile. A source-sized placement
             // followed immediately by a resize can lose one AX size component.
@@ -4672,7 +4674,9 @@ impl Reactor {
                 .layout
                 .layout_engine
                 .active_layout_mode_at(self.stores.state.windows(), space)
-                == crate::common::config::LayoutMode::Scrolling
+                == crate::layout_engine::SpaceLayout::Shows(
+                    crate::common::config::LayoutMode::Scrolling,
+                )
                 && !self.stores.layout.layout_engine.is_window_floating(wid)
                 && self
                     .stores
@@ -6518,7 +6522,9 @@ impl Reactor {
                         .layout
                         .layout_engine
                         .active_layout_mode_at(self.stores.state.windows(), space)
-                        == crate::common::config::LayoutMode::Scrolling
+                        == crate::layout_engine::SpaceLayout::Shows(
+                            crate::common::config::LayoutMode::Scrolling,
+                        )
                 }))) {
                 // Scrolling resolves against the destination; workspace switches stay deferred.
                 self.workspace_switch_manager.owe_focus_warp();
@@ -7002,7 +7008,14 @@ impl Reactor {
             }
 
             let engine = &self.stores.layout.layout_engine;
-            let mut mode = engine.active_layout_mode_at(self.stores.state.windows(), space);
+            // The input actor's cache takes a mode per Space: a Space showing no workspace routes
+            // no strip gestures, as the default (traditional) mode does.
+            let mut mode = match engine.active_layout_mode_at(self.stores.state.windows(), space) {
+                crate::layout_engine::SpaceLayout::Shows(mode) => mode,
+                crate::layout_engine::SpaceLayout::NoWorkspace => {
+                    crate::common::config::LayoutMode::Traditional
+                }
+            };
             // This cache routes gesture candidates, not public layout mode. An
             // empty/fullscreen strip must still permit workspace navigation.
             if mode == crate::common::config::LayoutMode::Scrolling &&
@@ -7841,8 +7854,8 @@ fn plan_workspace_placements(
                     home_target.filter(|&target| screens[target].space != workspace.home.space());
                 let ruled = engine
                     .workspaces()
-                    .matching_rules(index, &workspace.name)
-                    .find_map(|rule| rule.display.preferences())
+                    .workspace_display(index, &workspace.name)
+                    .preferences()
                     .filter(|_| {
                         workspace.rule_standing == RuleStanding::Followed && screens.len() > 1
                     })

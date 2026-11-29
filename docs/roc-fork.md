@@ -2042,6 +2042,21 @@ TitleIndependent} }}`; `Match::{Unmatched, Matched { specificity, on: MatchedOn:
 the facts cannot hold leaves the Rust answer, counted. Differential at 20,000; policy test
 `a_rule_selection_is_the_roc_cores`. Plants 8/8.
 
+**C3-1 (2026-11-29): settings interpretation as core functions.**
+- `rules::workspace_layout` / `workspace_display` over `RuleMatch<T>` per rule in configuration
+  order (the last matching rule that sets one wins); the store answers both; `matching_rules` gone.
+- `rules::animate(Animated)` → `Animate::{Layout(on), Global}` replaces an `Option<bool>`;
+  `rules::animates(animate, global, low_power)` (low power asked only for the global setting).
+- `rules::RESIZE_STEP` (0.05), the grow/shrink step; a setting is an upstream suggestion.
+- `active_layout_mode_at` → `SpaceLayout::{Shows(mode), NoWorkspace}`; the input actor's cache maps
+  no workspace to traditional explicitly. A tile drop finds the shown layout first, so its
+  arrangement never sees no workspace.
+- Plain reads, left as they are: `set_layout_settings`' equality guard.
+- roc-lang/roc#13569 cited at `SelectRuleQuestion` (the rules entry takes it directly until #13569
+  is fixed or a second rules question makes the wire a union, C3-2).
+- Plants 9/9; two first survived (the drop's no-workspace arm: unobservable, now unrepresentable;
+  low power: an OS read, now a core function under test).
+
 ### Follow-ups (named, not scheduled)
 
 - **Checked 2026-11-29, not a bug: `is_window_in_active_workspace(space, wid)` is true for a
@@ -2079,7 +2094,7 @@ the facts cannot hold leaves the Rust answer, counted. Differential at 20,000; p
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: config C3 (settings interpretation: a workspace's layout mode, active_layout_mode_at's default, the animate settings, set_layout_settings' change check, the resize step as a named core constant), then C4.
+- Next: config C3-2 (workspace_layout, workspace_display and animate decided in Roc; the rules wire a union, #13569's workaround removed), then C4.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

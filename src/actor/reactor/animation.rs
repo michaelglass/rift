@@ -868,7 +868,7 @@ pub(super) fn scrolling_bounds(
         .layout
         .layout_engine
         .active_layout_mode_at(reactor.stores.state.windows(), space)
-        != crate::common::config::LayoutMode::Scrolling
+        != crate::layout_engine::SpaceLayout::Shows(crate::common::config::LayoutMode::Scrolling)
     {
         return None;
     }
@@ -1149,8 +1149,11 @@ impl AnimationManager {
             CameraMotion::HoldsStill => false,
         };
         let animate_camera = follows
-            && setting.unwrap_or(reactor.config.settings.animate)
-            && !(setting.is_none() && power::is_low_power_mode_enabled());
+            && rift_core::rules::animates(
+                setting,
+                reactor.config.settings.animate,
+                power::is_low_power_mode_enabled,
+            );
         let presentation = reactor.present_camera(space, animate_camera, None, Instant::now());
         let camera = presentation.is_some();
         let presented = presentation.unwrap_or_default();

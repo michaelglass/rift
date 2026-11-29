@@ -244,16 +244,17 @@ impl Reactor {
             }
         }
         let s = self.viewport_gesture.take().unwrap();
-        let animate = s
-            .context
-            .action
-            .animate
-            .or(self
+        let animate = s.context.action.animate.unwrap_or_else(|| {
+            match self
                 .stores
                 .layout
                 .layout_engine
-                .layout_specific_animate_settings(self.stores.state.windows(), s.context.space))
-            .unwrap_or(self.config.settings.animate);
+                .layout_specific_animate_settings(self.stores.state.windows(), s.context.space)
+            {
+                rift_core::rules::Animate::Layout(animate) => animate,
+                rift_core::rules::Animate::Global => self.config.settings.animate,
+            }
+        });
         let LayoutSystemKind::Scrolling(system) =
             &mut self.stores.layout.layout_engine.workspaces_mut()[s.workspace].layout_system
         else {
@@ -1023,7 +1024,7 @@ mod tests {
                 .layout
                 .layout_engine
                 .active_layout_mode_at(r.stores.state.windows(), ctx.space),
-            LayoutMode::Scrolling
+            crate::layout_engine::SpaceLayout::Shows(LayoutMode::Scrolling)
         );
     }
     #[test]
