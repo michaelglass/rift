@@ -2184,6 +2184,31 @@ impl<K> RouteAsk for InitialAsk<K> {
     }
 }
 
+/// Which window a move to a workspace asks for: an explicit index (resolved, or not), else rift's
+/// floating focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked<W> {
+    Index(Option<W>),
+    Focus(Option<W>),
+}
+
+/// The window a move to a workspace moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moving<W> {
+    Window(W),
+    /// An index named no window: it never falls back to the focus.
+    IndexUnresolved,
+    NothingFocused,
+}
+
+pub fn moving<W>(asked: Asked<W>) -> Moving<W> {
+    match asked {
+        Asked::Index(Some(window)) | Asked::Focus(Some(window)) => Moving::Window(window),
+        Asked::Index(None) => Moving::IndexUnresolved,
+        Asked::Focus(None) => Moving::NothingFocused,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2531,5 +2556,18 @@ mod body_tests {
         assert_eq!(rotated(1u8, false), Rotated::Kept);
         assert_eq!(strip_scroll(Some('E')), StripScroll::AtEdge('E'));
         assert_eq!(strip_scroll(None::<char>), StripScroll::Reset);
+    }
+}
+
+#[cfg(test)]
+mod moving_tests {
+    use super::*;
+
+    #[test]
+    fn an_explicit_index_never_falls_back_to_the_focus() {
+        assert_eq!(moving(Asked::Index(Some(3u8))), Moving::Window(3));
+        assert_eq!(moving(Asked::Index(None::<u8>)), Moving::IndexUnresolved);
+        assert_eq!(moving(Asked::Focus(Some(4u8))), Moving::Window(4));
+        assert_eq!(moving(Asked::Focus(None::<u8>)), Moving::NothingFocused);
     }
 }

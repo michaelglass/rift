@@ -162,7 +162,7 @@ fn the_roc_core_makes_the_engines_display_choices_as_the_rust_core_does() {
                 Q::Rehomed(RehomedAsk(on_space))
             }
             1 => Q::Resync(ResyncAsk {
-                shown: rng.next() % 2 == 0,
+                changed: rng.next() % 2 == 0,
                 rehomed: (rng.next() % 3) as usize,
             }),
             _ => Q::Move(MoveAsk {

@@ -1949,6 +1949,39 @@ Roc** (policy (a)).
 - With E1k-2, E1k is done: every row of the audit's missed list is a core function the Roc core
   decides.
 
+**Reverse sweep rerun (2026-11-29, after E1k).** A fresh reader went through `engine.rs`'s
+non-test code against the exclusions above; each finding was checked against the source. Nothing
+over about ten lines remains.
+
+| | where | the choice | status |
+|---|---|---|---|
+| a | `relocate_window_with_drop` | a floating focus on the dropped window cleared; the destination's last focus set | E1l-1: the clear through the leaving decision (the set is unconditional) |
+| b | `remove_window_layout_membership` | each last focus cleared if it was the removed window | E1l-1: through the leaving decision, as AppClosed |
+| c | `update_space_display` (hidden) | widths resynced iff the display memory changed | E1l-1: through `ResyncAsk`, as the shown branch |
+| d | MoveWindowToWorkspace | the moving window: the index's, else the floating focus | E1l-1: `routing::moving` |
+| e | `Moved::Followed` | the moved window is the preferred focus only if placeable | plumbing: maps the answer's payload (the lead's ruling) |
+| f | SetWorkspaceLayout `Relaid::Shown` | the focus kept is `floats.focused()` | plumbing: maps the answer's payload (the lead's ruling) |
+| g | ToggleFocusFloating `ToFloating` | the raise set leaves out the floating last focus | E1l-1: `focus::raised_beneath_focus`; the asymmetry is harmless (the raise manager puts the focus last) |
+| h | `note_eviction` | three silent returns | E1l-1: `evictions::recording`'s named refusals; the third could not fire |
+| i | `move_focus_internal` | warn-and-return with no layout, after the routing found one | E1l-1: takes the routed `At`, the branch deleted |
+
+Also from the sweep: `transfer_frame` asked whether its window was in the target's active workspace
+through `is_window_in_active_workspace` (right only by the tile lookup's fallthrough); E1l-1 reads
+the window's own assignment. The 17 panicking calls stay: each `expect` is a listed workspace's
+Space, a word map under `roc-core`, or an invariant with its reason, on the invariants table.
+
+**E1l-1 (2026-11-29): the residue's decisions, one source each** (see the table above).
+- The leaving decision: `FocusOwner::{Leaving, Remaining, NoFocus}` → `FocusAfterLeaving`
+  (`LeavingAsk`; renamed from the quit-only names, on the Roc wire too), asked through the
+  engine's `clears` by AppClosed (floating focus, each last focus), both membership-removal arms,
+  a drop and a relocation.
+- `ResyncAsk { changed, rehomed }` (field renamed from `shown`): both display branches.
+- `evictions::recording(Option<Landed>, Source::{Unlisted, Listed { ordinal, display }})` →
+  `Recording::{Record, Refused(Unassigned | SourceUnlisted | SourceDisplayUnknown)}`.
+- `routing::moving(Asked::{Index, Focus})` → `Moving::{Window, IndexUnresolved, NothingFocused}`.
+- `focus::raised_beneath_focus`.
+- Plants 10/10; the hidden resync first survived, now pinned by an engine test.
+
 ### Follow-ups (named, not scheduled)
 
 - **Checked 2026-11-29, not a bug: `is_window_in_active_workspace(space, wid)` is true for a
@@ -1986,7 +2019,7 @@ Roc** (policy (a)).
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: the reverse sweep (the in-arm choices only, with the two follow-ups above), then E1 done and the config slice's shape.
+- Next: E1l-2, the residue's new decisions decided in Roc (moving, recording, raised_beneath_focus); then E1 done and the config slice's shape.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

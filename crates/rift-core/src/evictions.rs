@@ -129,6 +129,57 @@ where
     }
 }
 
+/// Where an evicted window's old workspace was listed, as the engine finds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source<D> {
+    /// Listed on no Space.
+    Unlisted,
+    /// At `ordinal` among its Space's workspaces; `display`, the display that Space shows, if
+    /// rift knows it.
+    Listed { ordinal: u64, display: Option<D> },
+}
+
+/// The workspace a departure gave the window, and the display it shows on (if known).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Landed<Ws, D> {
+    pub workspace: Ws,
+    pub display: Option<D>,
+}
+
+/// Whether a display departure's move of a window is recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recording<D, Ws> {
+    Record {
+        from: D,
+        ordinal: u64,
+        landed: Landed<Ws, D>,
+    },
+    Refused(RecordingRefusal),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordingRefusal {
+    /// The window landed in no workspace.
+    Unassigned,
+    /// Its old workspace is listed on no Space.
+    SourceUnlisted,
+    /// Its old workspace's Space shows no display rift knows: nothing to return to.
+    SourceDisplayUnknown,
+}
+
+pub fn recording<D, Ws>(landed: Option<Landed<Ws, D>>, source: Source<D>) -> Recording<D, Ws> {
+    match (landed, source) {
+        (None, _) => Recording::Refused(RecordingRefusal::Unassigned),
+        (Some(_), Source::Unlisted) => Recording::Refused(RecordingRefusal::SourceUnlisted),
+        (Some(_), Source::Listed { display: None, .. }) => {
+            Recording::Refused(RecordingRefusal::SourceDisplayUnknown)
+        }
+        (Some(landed), Source::Listed { ordinal, display: Some(from) }) => {
+            Recording::Record { from, ordinal, landed }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,5 +262,46 @@ mod tests {
         assert_eq!((m.get(v), m.get(x).is_some()), (None, true));
         m.step(EvictionEvent::Forgotten(x));
         assert_eq!(m.records().count(), 0);
+    }
+}
+
+#[cfg(test)]
+mod recording_tests {
+    use super::*;
+
+    #[test]
+    fn a_departure_is_recorded_only_with_a_landing_and_a_known_source() {
+        let landed = || {
+            Some(Landed {
+                workspace: 9u8,
+                display: Some('R'),
+            })
+        };
+        assert_eq!(
+            recording(landed(), Source::Listed { ordinal: 2, display: Some('L') }),
+            Recording::Record {
+                from: 'L',
+                ordinal: 2,
+                landed: Landed {
+                    workspace: 9,
+                    display: Some('R')
+                }
+            }
+        );
+        assert_eq!(
+            recording(None::<Landed<u8, char>>, Source::Listed {
+                ordinal: 2,
+                display: Some('L')
+            }),
+            Recording::Refused(RecordingRefusal::Unassigned)
+        );
+        assert_eq!(
+            recording(landed(), Source::Unlisted),
+            Recording::Refused(RecordingRefusal::SourceUnlisted)
+        );
+        assert_eq!(
+            recording(landed(), Source::Listed { ordinal: 2, display: None }),
+            Recording::Refused(RecordingRefusal::SourceDisplayUnknown)
+        );
     }
 }

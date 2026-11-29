@@ -16,7 +16,7 @@ EngineDisplays := [].{
 						Homed => False
 					}).map(|w| w.workspace),
 				)
-			Resync(q) => if q.shown or q.rehomed > 0 Resync(Resync) else Resync(Unchanged)
+			Resync(q) => if q.changed or q.rehomed > 0 Resync(Resync) else Resync(Unchanged)
 			Move(q) =>
 				match q.origin {
 					Unassigned => Move(Unassigned)

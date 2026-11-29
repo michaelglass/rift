@@ -336,25 +336,25 @@ pub fn resized(ordered: Ordered) -> Resized {
     }
 }
 
-/// Whose window rift has focused, beside an app that quit.
+/// Whose window a focus record holds, beside what is leaving (a quitting app, a removed window).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusOwner {
-    QuittingApp,
-    OtherApp,
+    Leaving,
+    Remaining,
     NoFocus,
 }
 
-/// Whether an app's quit clears rift's focus.
+/// Whether something leaving clears a focus record that holds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FocusAfterQuit {
+pub enum FocusAfterLeaving {
     Clear,
     Keep,
 }
 
-pub fn app_quit(focused: FocusOwner) -> FocusAfterQuit {
+pub fn focus_after_leaving(focused: FocusOwner) -> FocusAfterLeaving {
     match focused {
-        FocusOwner::QuittingApp => FocusAfterQuit::Clear,
-        FocusOwner::OtherApp | FocusOwner::NoFocus => FocusAfterQuit::Keep,
+        FocusOwner::Leaving => FocusAfterLeaving::Clear,
+        FocusOwner::Remaining | FocusOwner::NoFocus => FocusAfterLeaving::Keep,
     }
 }
 
@@ -441,7 +441,7 @@ pub enum EventRouteQuestion {
     Gate(Subject),
     Focused(Placement<(), ()>),
     Resized(Ordered),
-    AppQuit(FocusOwner),
+    Leaving(FocusOwner),
     Mark(Mode),
     Settle(Outcome),
     /// The rule's request without its window and workspace, but with whether that workspace is
@@ -462,7 +462,7 @@ pub enum EventRouteChoice {
     Gate(Gate),
     Focused(FocusedRoute<(), ()>),
     Resized(Resized),
-    AppQuit(FocusAfterQuit),
+    Leaving(FocusAfterLeaving),
     Mark(Mark),
     Settle(Settle),
     RuleFocus(RuleFocusRoute<(), ()>),
@@ -481,7 +481,7 @@ pub fn choose_event(question: EventRouteQuestion) -> EventRouteChoice {
         EventRouteQuestion::Gate(subject) => EventRouteChoice::Gate(gate(subject)),
         EventRouteQuestion::Focused(placement) => EventRouteChoice::Focused(focused(placement)),
         EventRouteQuestion::Resized(ordered) => EventRouteChoice::Resized(resized(ordered)),
-        EventRouteQuestion::AppQuit(app) => EventRouteChoice::AppQuit(app_quit(app)),
+        EventRouteQuestion::Leaving(app) => EventRouteChoice::Leaving(focus_after_leaving(app)),
         EventRouteQuestion::Mark(target) => EventRouteChoice::Mark(observed_mark(target)),
         EventRouteQuestion::Settle(outcome) => EventRouteChoice::Settle(settle(outcome)),
         EventRouteQuestion::RuleFocus { focus, change } => {
@@ -579,7 +579,13 @@ macro_rules! plain_event {
 
 plain_event!(GateAsk, Subject, Gate, Gate, gate);
 plain_event!(ResizedAsk, Ordered, Resized, Resized, resized);
-plain_event!(AppQuitAsk, FocusOwner, AppQuit, FocusAfterQuit, app_quit);
+plain_event!(
+    LeavingAsk,
+    FocusOwner,
+    Leaving,
+    FocusAfterLeaving,
+    focus_after_leaving
+);
 plain_event!(MarkAsk, Mode, Mark, Mark, observed_mark);
 plain_event!(SettleAsk, Outcome, Settle, Settle, settle);
 
@@ -981,9 +987,15 @@ mod tests {
     fn a_resize_applies_unless_the_window_is_ordered_out_and_a_quit_clears_its_apps_focus() {
         assert_eq!(resized(Ordered::OrderedOut), Resized::IgnoredWhileHidden);
         assert_eq!(resized(Ordered::Visible), Resized::Apply);
-        assert_eq!(app_quit(FocusOwner::QuittingApp), FocusAfterQuit::Clear);
-        assert_eq!(app_quit(FocusOwner::OtherApp), FocusAfterQuit::Keep);
-        assert_eq!(app_quit(FocusOwner::NoFocus), FocusAfterQuit::Keep);
+        assert_eq!(
+            focus_after_leaving(FocusOwner::Leaving),
+            FocusAfterLeaving::Clear
+        );
+        assert_eq!(
+            focus_after_leaving(FocusOwner::Remaining),
+            FocusAfterLeaving::Keep
+        );
+        assert_eq!(focus_after_leaving(FocusOwner::NoFocus), FocusAfterLeaving::Keep);
     }
 }
 

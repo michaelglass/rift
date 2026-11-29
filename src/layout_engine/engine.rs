@@ -405,6 +405,18 @@ impl LayoutEngine {
     /// layout found, a borrowed system) are moved into the variant it names. A different word is
     /// reported; one of another kind, or one the facts cannot fill, leaves the Rust answer.
     /// Payloads never cross.
+    /// Whether a focus record holding `focused` is cleared as `leaving` windows go (a quitting
+    /// app's, a removed one): the event routing's one decision for both.
+    fn clears(focused: Option<WindowId>, leaving: impl Fn(WindowId) -> bool) -> bool {
+        use rift_core::event_routing::{FocusAfterLeaving, FocusOwner, LeavingAsk};
+        let owner = match focused {
+            Some(window) if leaving(window) => FocusOwner::Leaving,
+            Some(_) => FocusOwner::Remaining,
+            None => FocusOwner::NoFocus,
+        };
+        Self::eventing(LeavingAsk(owner)) == FocusAfterLeaving::Clear
+    }
+
     pub(crate) fn routing<
         A: rift_core::routing::RouteAsk<
                 Question = rift_core::routing::RouteQuestion,
@@ -666,7 +678,8 @@ impl LayoutEngine {
                 space
             }
         };
-        if self.floats.focused() == Some(drop.window) {
+        // The dropped window leaves its place: a floating focus on it goes, as on any leaving.
+        if Self::clears(self.floats.focused(), |focused| focused == drop.window) {
             self.floats.set_focused(None);
         }
         self.workspaces.set_last_focused_window(
@@ -1622,25 +1635,20 @@ impl LayoutEngine {
         }
     }
 
+    /// A directional focus from the command's located layout (`At`: the routing found it).
     fn move_focus_internal(
         &mut self,
         window_store: &mut WindowsMut<'_>,
-        space: SpaceId,
+        At {
+            space,
+            workspace: ws_id,
+            layout,
+        }: At,
         visible_spaces: &[SpaceId],
         visible_space_frames: &HashMap<SpaceId, CGRect>,
         direction: Direction,
         is_floating: bool,
     ) -> EventResponse {
-        let Some((ws_id, layout)) =
-            self.workspaces.reading(window_store.read()).active_layout_for_space(space)
-        else {
-            warn!(
-                "No active workspace/layout for space {:?}; move_focus ignored",
-                space
-            );
-            return EventResponse::default();
-        };
-
         let commit = |engine: &mut Self,
                       window_store: &mut WindowsMut<'_>,
                       (space, ws, layout),
@@ -1870,27 +1878,38 @@ impl LayoutEngine {
         wid: WindowId,
         from: VirtualWorkspaceId,
     ) {
+        use rift_core::evictions::{Landed, Recording, Source};
         let view = self.workspaces.reading(windows);
-        let (Some(landed), Some(from_space)) =
-            (windows.workspace_for_window(wid), view.workspace_space(from))
-        else {
-            return;
+        let landed = windows.workspace_for_window(wid).map(|workspace| {
+            let space = view.workspace_space(workspace).expect("a listed workspace has a Space");
+            Landed {
+                workspace,
+                display: self.display_uuid_for_space(space).map(str::to_owned),
+            }
+        });
+        // Where `from` is listed: its Space and its position there, found together.
+        let source = match view
+            .workspace_space(from)
+            .and_then(|space| Some((space, view.workspaces_on(space).position(|id| id == from)?)))
+        {
+            None => Source::Unlisted,
+            Some((space, ordinal)) => Source::Listed {
+                ordinal: ordinal as u64,
+                display: self.display_uuid_for_space(space).map(str::to_owned),
+            },
         };
-        let Some(display) = self.display_uuid_for_space(from_space) else {
-            return;
-        };
-        let Some(ordinal) = view.workspaces_on(from_space).position(|id| id == from) else {
-            return;
-        };
-        let landed_space = view.workspace_space(landed).expect("a listed workspace has a Space");
-        let event = EvictionEvent::Evicted {
-            window: wid,
-            from: display.to_owned(),
-            ordinal: ordinal as u64,
-            landed,
-            landed_on: self.display_uuid_for_space(landed_space).map(str::to_owned),
-        };
-        self.evicted.step(event);
+        match rift_core::evictions::recording(landed, source) {
+            Recording::Refused(why) => debug!(?wid, ?why, "eviction not recorded"),
+            Recording::Record { from, ordinal, landed } => {
+                self.evicted.step(EvictionEvent::Evicted {
+                    window: wid,
+                    from,
+                    ordinal,
+                    landed: landed.workspace,
+                    landed_on: landed.display,
+                });
+            }
+        }
     }
 
     /// The workspace position `wid` was evicted from, if the display now showing `space` is the
@@ -2033,7 +2052,7 @@ impl LayoutEngine {
                     .active_layout()
                     .is_some_and(|layout| entry.layout_system.contains_window(layout, wid));
                 entry.layout_system.update(WindowChange::Remove(wid));
-                if entry.last_focused() == Some(wid) {
+                if Self::clears(entry.last_focused(), |last| last == wid) {
                     entry.set_last_focused(None);
                 }
                 (projected || self.is_floating_active(window_store, space, wid)).then_some(space)
@@ -2044,7 +2063,7 @@ impl LayoutEngine {
                 let active_space = self.space_with_window(window_store, wid);
                 for workspace in self.workspaces.workspaces.values_mut() {
                     workspace.layout_system.update(WindowChange::RemoveAndRebalance(wid));
-                    if workspace.last_focused() == Some(wid) {
+                    if Self::clears(workspace.last_focused(), |last| last == wid) {
                         workspace.set_last_focused(None);
                     }
                 }
@@ -2227,13 +2246,16 @@ impl LayoutEngine {
         space: SpaceId,
         display_uuid: Option<&str>,
     ) {
+        use rift_core::display_memory::{Homed, Resync, ResyncAsk};
         let Some(uuid) = display_uuid else {
-            if self.displays.step(DisplayEvent::Hidden(space)) {
-                self.sync_scrolling_widths_for_space(windows, space);
+            // Hidden: no workspace takes the display as its home.
+            let changed = self.displays.step(DisplayEvent::Hidden(space));
+            match Self::displaying(&ResyncAsk { changed, rehomed: 0 }) {
+                Resync::Resync => self.sync_scrolling_widths_for_space(windows, space),
+                Resync::Unchanged => {}
             }
             return;
         };
-        use rift_core::display_memory::{Homed, Resync};
         let on_space: Vec<_> = (self.workspaces.reading(windows).workspaces_on(space))
             .map(|id| {
                 let homed = match self.workspaces[id].home.display() {
@@ -2256,12 +2278,15 @@ impl LayoutEngine {
         } else {
             LastSpace::Follow
         };
-        let shown = self.displays.step(DisplayEvent::Shown {
+        let changed = self.displays.step(DisplayEvent::Shown {
             space,
             display: uuid.to_owned(),
             last,
         });
-        let resync = rift_core::display_memory::ResyncAsk { shown, rehomed: rehomed.len() };
+        let resync = ResyncAsk {
+            changed,
+            rehomed: rehomed.len(),
+        };
         match Self::displaying(&resync) {
             Resync::Resync => self.sync_scrolling_widths_for_space(windows, space),
             Resync::Unchanged => {}
@@ -2777,30 +2802,14 @@ impl LayoutEngine {
                         },
                     );
                 {
-                    use rift_core::event_routing::{FocusAfterQuit, FocusOwner};
-                    let focused = match self.floats.focused() {
-                        Some(wid) if wid.pid == pid => FocusOwner::QuittingApp,
-                        Some(_) => FocusOwner::OtherApp,
-                        None => FocusOwner::NoFocus,
-                    };
-                    if Self::eventing(rift_core::event_routing::AppQuitAsk(focused))
-                        == FocusAfterQuit::Clear
-                    {
+                    if Self::clears(self.floats.focused(), |wid| wid.pid == pid) {
                         self.floats.set_focused(None);
                     }
                 }
                 for (_, ws) in self.workspaces.workspaces.iter_mut() {
-                    use rift_core::event_routing::{FocusAfterQuit, FocusOwner};
                     ws.layout_system.update(WindowChange::CloseApp(pid));
-                    // Each workspace's last focus, as the quit reads rift's own focus.
-                    let owner = match ws.last_focused() {
-                        Some(wid) if wid.pid == pid => FocusOwner::QuittingApp,
-                        Some(_) => FocusOwner::OtherApp,
-                        None => FocusOwner::NoFocus,
-                    };
-                    if Self::eventing(rift_core::event_routing::AppQuitAsk(owner))
-                        == FocusAfterQuit::Clear
-                    {
+                    // Each workspace's last focus, as the quit reads it.
+                    if Self::clears(ws.last_focused(), |wid| wid.pid == pid) {
                         ws.set_last_focused(None);
                     }
                 }
@@ -3122,11 +3131,13 @@ impl LayoutEngine {
                     }
                     FocusFloating::ToFloating(at) => {
                         let selection = self.floats.last_focus();
-                        let windows = self
-                            .active_floating_windows_in_workspace(window_store.read(), at.space)
-                            .into_iter()
-                            .filter(|wid| Some(*wid) != selection)
-                            .collect();
+                        let windows = rift_core::focus::raised_beneath_focus(
+                            self.active_floating_windows_in_workspace(
+                                window_store.read(),
+                                at.space,
+                            ),
+                            selection.as_ref(),
+                        );
                         (at, windows, selection)
                     }
                 };
@@ -3222,9 +3233,7 @@ impl LayoutEngine {
             }
 
             LayoutCommand::MoveFocus(direction) => {
-                let Placed::Act(At { space, .. }) =
-                    Self::routing(rift_core::routing::PlacedAsk(place))
-                else {
+                let Placed::Act(at) = Self::routing(rift_core::routing::PlacedAsk(place)) else {
                     return EventResponse::default();
                 };
                 debug!(
@@ -3233,7 +3242,7 @@ impl LayoutEngine {
                 );
                 self.move_focus_internal(
                     window_store,
-                    space,
+                    at,
                     visible_spaces,
                     visible_space_frames,
                     direction,
@@ -4132,17 +4141,22 @@ impl LayoutEngine {
                 window_id: maybe_id,
             } => {
                 use rift_core::routing::{
-                    Across, Follow, Move, MoveFacts, Moved, Placeable, Remaining, Shown,
+                    Across, Asked, Follow, Move, MoveFacts, Moved, Moving, Placeable, Remaining,
+                    Shown,
                 };
-                let window = match maybe_id {
-                    Some(index) => {
+                let asked = match maybe_id {
+                    Some(index) => Asked::Index(
                         self.workspaces.reading(window_store.read()).resolve_window_index(
                             Some(space),
                             |space| context.visible.contains(&space),
                             *index,
-                        )
-                    }
-                    None => self.floats.focused(),
+                        ),
+                    ),
+                    None => Asked::Focus(self.floats.focused()),
+                };
+                let window = match rift_core::routing::moving(asked) {
+                    Moving::Window(window) => Some(window),
+                    Moving::IndexUnresolved | Moving::NothingFocused => None,
                 };
                 // The selector parsed once: "next" and "prev" step from the window's workspace.
                 let target = MoveTarget::parse(workspace);
@@ -4853,7 +4867,7 @@ impl LayoutEngine {
         }
         match float_focus {
             rift_core::placement::FloatFocusAfter::Clear => {
-                if self.floats.focused() == Some(window) {
+                if Self::clears(self.floats.focused(), |focused| focused == window) {
                     self.floats.set_focused(None);
                 }
             }
@@ -5851,11 +5865,11 @@ mod tests {
             vec![two]
         );
         assert_eq!(
-            LayoutEngine::displaying(&ResyncAsk { shown: false, rehomed: 1 }),
+            LayoutEngine::displaying(&ResyncAsk { changed: false, rehomed: 1 }),
             Resync::Resync
         );
         assert_eq!(
-            LayoutEngine::displaying(&ResyncAsk { shown: false, rehomed: 0 }),
+            LayoutEngine::displaying(&ResyncAsk { changed: false, rehomed: 0 }),
             Resync::Unchanged
         );
         let moving = |origin, target| MoveAsk { origin, target };
@@ -5922,8 +5936,8 @@ mod tests {
             Resized::IgnoredWhileHidden
         );
         assert_eq!(
-            LayoutEngine::eventing(AppQuitAsk(FocusOwner::QuittingApp)),
-            FocusAfterQuit::Clear
+            LayoutEngine::eventing(LeavingAsk(FocusOwner::Leaving)),
+            FocusAfterLeaving::Clear
         );
         assert_eq!(
             LayoutEngine::eventing(MarkAsk(Mode::Floating)),

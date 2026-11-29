@@ -25,10 +25,10 @@ EngineEvents := [].{
 					OrderedOut => Resized(IgnoredWhileHidden)
 					Visible => Resized(Apply)
 				}
-			AppQuit(quitting) =>
-				match quitting {
-					QuittingApp => AppQuit(Clear)
-					_ => AppQuit(Keep)
+			Leaving(owner) =>
+				match owner {
+					Leaving => Leaving(Clear)
+					_ => Leaving(Keep)
 				}
 			Mark(target) =>
 				match target {

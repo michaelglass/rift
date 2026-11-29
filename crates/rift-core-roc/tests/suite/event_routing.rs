@@ -69,9 +69,9 @@ impl Rng {
             } else {
                 Ordered::Visible
             }),
-            4 => Q::AppQuit(match self.below(3) {
-                0 => FocusOwner::QuittingApp,
-                1 => FocusOwner::OtherApp,
+            4 => Q::Leaving(match self.below(3) {
+                0 => FocusOwner::Leaving,
+                1 => FocusOwner::Remaining,
                 _ => FocusOwner::NoFocus,
             }),
             5 => Q::Mark(MODES[self.below(6) as usize]),
@@ -140,7 +140,7 @@ fn the_roc_core_routes_the_engines_events_as_the_rust_core_does() {
         assert_eq!(roc, rust, "case {case}: {question:?}");
         seen.insert(format!("{rust:?}"));
     }
-    // Added 2, Gate 2, Focused 4 + Tiled (select x report: 4), Resized 2, AppQuit 2, Mark 2,
+    // Added 2, Gate 2, Focused 4 + Tiled (select x report: 4), Resized 2, Leaving 2, Mark 2,
     // Settle 1 + Stayed (4 scrubs, preserve where it can vary: 6), RuleFocus 4, Membership 2,
     // Observed 3, Reselect 2.
     assert!(seen.len() >= 35 || cases < 1000, "answers reached: {seen:?}");

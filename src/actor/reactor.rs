@@ -4540,13 +4540,23 @@ impl Reactor {
     ) -> Option<CGRect> {
         let screen = self.space_state.screen_by_space(target)?.frame;
         let engine = &self.stores.layout.layout_engine;
-        let tiled_there = engine
-            .workspaces()
-            .reading(self.stores.state.windows())
-            .is_window_in_active_workspace(target, window)
-            && !engine.is_window_floating(window)
-            && engine.active_layout_mode_at(self.stores.state.windows(), target)
-                != crate::common::config::LayoutMode::Floating;
+        // Its own workspace is the one the target shows (not "none on the target", which a
+        // window still assigned elsewhere would read as).
+        let tiled_there =
+            self.stores
+                .state
+                .windows()
+                .workspace_for_window(window)
+                .is_some_and(|workspace| {
+                    engine
+                        .workspaces()
+                        .reading(self.stores.state.windows())
+                        .active_workspace(target)
+                        == Some(workspace)
+                })
+                && !engine.is_window_floating(window)
+                && engine.active_layout_mode_at(self.stores.state.windows(), target)
+                    != crate::common::config::LayoutMode::Floating;
         if tiled_there
             // Move directly into the destination tile. A source-sized placement
             // followed immediately by a resize can lose one AX size component.

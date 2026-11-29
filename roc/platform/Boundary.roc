@@ -1028,7 +1028,7 @@ Boundary := [].{
 
 	WorkspaceHomed := { workspace : U64, homed : HomedWire }
 
-	ResyncQuestion := { shown : Bool, rehomed : U64 }
+	ResyncQuestion := { changed : Bool, rehomed : U64 }
 
 	OriginWire := [Unassigned, On(U64)]
 
@@ -1362,9 +1362,9 @@ Boundary := [].{
 
 	ResizedWire := [IgnoredWhileHidden, Apply]
 
-	FocusOwnerWire := [QuittingApp, OtherApp, NoFocus]
+	FocusOwnerWire := [Leaving, Remaining, NoFocus]
 
-	FocusAfterQuitWire := [Clear, Keep]
+	FocusAfterLeavingWire := [Clear, Keep]
 
 	MarkWire := [ClearFloating, Keep]
 
@@ -1397,10 +1397,10 @@ Boundary := [].{
 	RuleFocusRouteWire := [Defer, Commit, Changed, Quiet]
 
 	## One of the engine's event routing questions.
-	EventRouteQuestion := [Added(HomeWire), Gate(SubjectWire), Focused(PlacementWire), Resized(OrderedWire), AppQuit(FocusOwnerWire), Mark(ModeWire), Settle(OutcomeWire), RuleFocus(RuleFocusQuestion), Membership(RemovalAssignmentWire), Observed(SourceRelationWire), Reselect(KeptWire)]
+	EventRouteQuestion := [Added(HomeWire), Gate(SubjectWire), Focused(PlacementWire), Resized(OrderedWire), Leaving(FocusOwnerWire), Mark(ModeWire), Settle(OutcomeWire), RuleFocus(RuleFocusQuestion), Membership(RemovalAssignmentWire), Observed(SourceRelationWire), Reselect(KeptWire)]
 
 	## An event routing answer.
-	EventRouteChoice := [Added(AddedSpaceWire), Gate(GateWire), Focused(FocusedRouteWire), Resized(ResizedWire), AppQuit(FocusAfterQuitWire), Mark(MarkWire), Settle(SettleWire), RuleFocus(RuleFocusRouteWire), Membership(MembershipRemovalWire), Observed(ObservedSourceWire), Reselect(ReselectWire)]
+	EventRouteChoice := [Added(AddedSpaceWire), Gate(GateWire), Focused(FocusedRouteWire), Resized(ResizedWire), Leaving(FocusAfterLeavingWire), Mark(MarkWire), Settle(SettleWire), RuleFocus(RuleFocusRouteWire), Membership(MembershipRemovalWire), Observed(ObservedSourceWire), Reselect(ReselectWire)]
 
 	## A routing answer.
 	RouteChoice := [Forgets(ForgetWire), Scroll(ScrollWire), ToggleFloat(ToggleFloatWire), Fullscreen(FullscreenWire), FocusFloating(FocusFloatingWire), Cycle(CycleWire), Select(SelectWire), Resize(ResizeWire), ModeCommand(ModeCommandWire), Placed(PlacedWire), NextInCycle(MaybeIndex), Target(TargetWire), Spill(SpillWire), Boundary(BoundaryWire), Step(StepWire), Named(NamedWire), Move(RoutedMoveWire), Moved(MovedWire), FloatingFocus(FloatingFocusWire), Directional(DirectionalWire), Neighbour(NeighbourRouteWire), Belonging(RecordedWire), GeometryClear(GeometryClearWire), Rejoin(RejoinWire), Floated(FloatedWire), SavedFrame(SavedFrameWire), Rotated(RotatedWire), StripScroll(StripScrollWire), Activate(ActivateWire), Initial(InitialWire)]

@@ -1309,6 +1309,13 @@ impl<W, S: Copy + PartialEq + std::fmt::Debug + 'static> FocusAsk<W, S> for Spac
     }
 }
 
+/// The floating windows raised beneath the one the focus raises: the focused one is raised by
+/// its focus, so it is not in the raise set (the raise manager puts a focused window last
+/// anyway; tiled windows do not overlap, so focus into a tiled layout raises them all).
+pub fn raised_beneath_focus<W: PartialEq>(floating: Vec<W>, focus: Option<&W>) -> Vec<W> {
+    floating.into_iter().filter(|window| Some(window) != focus).collect()
+}
+
 #[cfg(test)]
 mod tests {
     // The layout engine's focus choices.
@@ -1973,5 +1980,16 @@ mod directional_tests {
         assert_eq!(neighbour(Neighbour::Layout('L')), NeighbourRoute::Enter('L'));
         assert_eq!(neighbour(Neighbour::<char>::NoLayout), NeighbourRoute::GiveUp);
         assert_eq!(neighbour(Neighbour::<char>::NoDisplay), NeighbourRoute::Fallback);
+    }
+}
+
+#[cfg(test)]
+mod raise_tests {
+    use super::*;
+
+    #[test]
+    fn the_focused_floating_window_is_raised_by_its_focus_not_with_the_rest() {
+        assert_eq!(raised_beneath_focus(vec![1u8, 2, 3], Some(&2)), vec![1, 3]);
+        assert_eq!(raised_beneath_focus(vec![1u8, 2], None), vec![1, 2]);
     }
 }

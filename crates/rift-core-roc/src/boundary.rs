@@ -4242,7 +4242,7 @@ pub(crate) fn engine_display_question(
         Q::Resync(ask) => union!(
             BoundaryDisplayQuestion,
             BoundaryDisplayQuestionPayload.resync(abi::BoundaryResyncQuestion {
-                shown: ask.shown,
+                changed: ask.changed,
                 rehomed: ask.rehomed as u64,
             }),
             Tag::Resync
@@ -5775,14 +5775,14 @@ pub(crate) fn engine_event_question(
             }),
             Tag::Resized
         ),
-        Q::AppQuit(app) => union!(
+        Q::Leaving(app) => union!(
             BoundaryEventRouteQuestion,
-            BoundaryEventRouteQuestionPayload.app_quit(match app {
-                FocusOwner::QuittingApp => abi::BoundaryFocusOwnerWire::QuittingApp,
-                FocusOwner::OtherApp => abi::BoundaryFocusOwnerWire::OtherApp,
+            BoundaryEventRouteQuestionPayload.leaving(match app {
+                FocusOwner::Leaving => abi::BoundaryFocusOwnerWire::Leaving,
+                FocusOwner::Remaining => abi::BoundaryFocusOwnerWire::Remaining,
                 FocusOwner::NoFocus => abi::BoundaryFocusOwnerWire::NoFocus,
             }),
-            Tag::AppQuit
+            Tag::Leaving
         ),
         Q::Mark(target) => union!(
             BoundaryEventRouteQuestion,
@@ -5898,7 +5898,7 @@ pub(crate) fn engine_event_choice(
 ) -> rift_core::event_routing::EventRouteChoice {
     use abi::BoundaryEventRouteChoiceTag as Tag;
     use rift_core::event_routing::{
-        AddedSpace, EventRouteChoice as C, FocusAfterQuit, FocusedRoute, Gate, Report, Resized,
+        AddedSpace, EventRouteChoice as C, FocusAfterLeaving, FocusedRoute, Gate, Report, Resized,
         SelectMove,
     };
     // SAFETY: each arm reads the payload its tag names; no payload holds anything refcounted.
@@ -5940,9 +5940,9 @@ pub(crate) fn engine_event_choice(
                 abi::BoundaryResizedWire::IgnoredWhileHidden => Resized::IgnoredWhileHidden,
                 abi::BoundaryResizedWire::Apply => Resized::Apply,
             }),
-            Tag::AppQuit => C::AppQuit(match *choice.borrow_payload_app_quit_unchecked() {
-                abi::BoundaryFocusAfterQuitWire::Clear => FocusAfterQuit::Clear,
-                abi::BoundaryFocusAfterQuitWire::Keep => FocusAfterQuit::Keep,
+            Tag::Leaving => C::Leaving(match *choice.borrow_payload_leaving_unchecked() {
+                abi::BoundaryFocusAfterLeavingWire::Clear => FocusAfterLeaving::Clear,
+                abi::BoundaryFocusAfterLeavingWire::Keep => FocusAfterLeaving::Keep,
             }),
             Tag::Mark => C::Mark(match *choice.borrow_payload_mark_unchecked() {
                 abi::BoundaryMarkWire::ClearFloating => {

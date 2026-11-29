@@ -1493,3 +1493,40 @@ fn the_floating_toggle_reads_the_windows_own_workspace_mode() {
         "its own workspace tiles: it floats"
     );
 }
+
+/// A display hidden from its Space resyncs that Space's scrolling widths: the per-display widths
+/// it had give way to the defaults.
+#[test]
+fn a_hidden_display_resyncs_its_spaces_widths() {
+    let settings = VirtualWorkspaceSettings::default();
+    let mut layout_settings = LayoutSettings::default();
+    layout_settings.scrolling.per_display.insert(
+        "display".into(),
+        crate::common::config::ScrollingWidthOverride {
+            column_width_ratio: Some(0.4),
+            ..Default::default()
+        },
+    );
+    let default_ratio = layout_settings.scrolling.column_width_ratio;
+    assert_ne!(default_ratio, 0.4);
+    let space = SpaceId::new(920);
+    let mut engine = LayoutEngine::new(&settings, &layout_settings);
+    let mut store = OwnedWindows::default();
+    engine
+        .workspaces
+        .ensure_visible_spaces(&mut store.view_mut(), &[space], 1, |_| None);
+    let _ = engine.handle_event(
+        &mut store.view_mut(),
+        LayoutEvent::SpaceExposed(space, CGSize::new(1200.0, 800.0)),
+    );
+    let workspace = ws(&engine, store.view(), space, 0);
+    engine.switch_workspace_layout_mode(store.view(), space, workspace, LayoutMode::Scrolling);
+    let ratio = |engine: &LayoutEngine| match &engine.workspaces[workspace].layout_system {
+        LayoutSystemKind::Scrolling(system) => system.configured_widths().0,
+        _ => panic!("a scrolling workspace"),
+    };
+    engine.update_space_display(store.view(), space, Some("display"));
+    assert_eq!(ratio(&engine), 0.4, "the display's widths");
+    engine.update_space_display(store.view(), space, None);
+    assert_eq!(ratio(&engine), default_ratio, "hidden: the defaults");
+}

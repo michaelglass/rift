@@ -151,10 +151,10 @@ pub enum Resync {
     Unchanged,
 }
 
-/// Whether a display update resyncs its Space's widths: `shown`, the display memory changed;
-/// `rehomed`, how many workspaces took the display as their home.
-pub fn resync(shown: bool, rehomed: usize) -> Resync {
-    if shown || rehomed > 0 {
+/// Whether a display update (shown or hidden) resyncs its Space's widths: `changed`, the display
+/// memory changed; `rehomed`, how many workspaces took the display as their home.
+pub fn resync(changed: bool, rehomed: usize) -> Resync {
+    if changed || rehomed > 0 {
         Resync::Resync
     } else {
         Resync::Unchanged
@@ -185,7 +185,7 @@ pub struct RehomedAsk<K>(pub Vec<(K, Homed)>);
 /// [`resync`]'s facts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResyncAsk {
-    pub shown: bool,
+    pub changed: bool,
     pub rehomed: usize,
 }
 
@@ -200,7 +200,7 @@ pub struct MoveAsk<S> {
 pub fn choose_display<K: Copy, S: PartialEq>(question: DisplayQuestion<K, S>) -> DisplayChoice<K> {
     match question {
         DisplayQuestion::Rehomed(ask) => DisplayChoice::Rehomed(rehomed(&ask.0)),
-        DisplayQuestion::Resync(ask) => DisplayChoice::Resync(resync(ask.shown, ask.rehomed)),
+        DisplayQuestion::Resync(ask) => DisplayChoice::Resync(resync(ask.changed, ask.rehomed)),
         DisplayQuestion::Move(ask) => {
             DisplayChoice::Move(crate::native_memory::native_move(ask.origin, ask.target))
         }
@@ -274,7 +274,7 @@ impl<K: Copy + PartialEq + std::fmt::Debug, S> DisplayAsk<K, S> for RehomedAsk<K
 impl<K, S> DisplayAsk<K, S> for ResyncAsk {
     type Answer = Resync;
 
-    fn answer(&self) -> Resync { resync(self.shown, self.rehomed) }
+    fn answer(&self) -> Resync { resync(self.changed, self.rehomed) }
 
     fn question(&self) -> DisplayQuestion<K, S> { DisplayQuestion::Resync(*self) }
 
