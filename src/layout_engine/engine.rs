@@ -2302,9 +2302,7 @@ impl LayoutEngine {
         let rehomed = Self::displaying(&rift_core::display_memory::RehomedAsk(on_space));
         for &id in &rehomed {
             let workspace = &mut self.workspaces[id];
-            let by = workspace.home.placed_by().unwrap_or_default();
-            workspace.home =
-                crate::model::virtual_workspace::Home::placed(space, Some(uuid.to_owned()), by);
+            workspace.home = workspace.home.rehomed(space, uuid.to_owned());
         }
         // An unresolved saved Space still needs this display's evidence.
         let last = if self.saved_space_is_unresolved(self.last_space_for_display_uuid(uuid)) {
@@ -2416,7 +2414,10 @@ impl LayoutEngine {
             resize: effects.tiled_resize(window, space, was_floating),
         });
 
-        effects.focus.then_some((window, effects.workspace_id))
+        match effects.focus {
+            rift_core::rules::Focus::Take => Some((window, effects.workspace_id)),
+            rift_core::rules::Focus::Leave => None,
+        }
     }
 
     pub(crate) fn apply_app_rule_resize(
@@ -2620,7 +2621,7 @@ impl LayoutEngine {
                 self.constraints.step(rift_core::constraints::ConstraintsEvent::Observed {
                     window: wid,
                     app: wid.pid,
-                    respect_min_size: effects.respect_min_size,
+                    respect_min_size: effects.min_size == rift_core::rules::MinSize::Respect,
                     observed: Self::observed_size(
                         info.is_resizable,
                         info.current_size,
@@ -6920,6 +6921,44 @@ mod tests {
         assert_eq!(decision, named());
     }
 
+    /// A focus rule's outcome asks for its window's workspace to be focused; another does not.
+    #[test]
+    fn a_focus_rule_asks_for_its_workspace() {
+        let (mut engine, _, space, a, _, window) =
+            relocation_fixture(LayoutMode::Traditional, false);
+        let effects = |focus| crate::model::app_rules::AppRuleEffects {
+            source_workspace: None,
+            workspace_id: a,
+            placement: rift_core::rules::Placement::Tiled {
+                size: rift_core::rules::Size::Keep,
+            },
+            min_size: rift_core::rules::MinSize::Ignore,
+            focus,
+            earlier: rift_core::rules::EarlierRule::DidNotFloat,
+        };
+        let mut outcome = AppRuleOutcome::default();
+        assert_eq!(
+            engine.apply_app_rule_outcome(
+                window,
+                space,
+                false,
+                effects(rift_core::rules::Focus::Take),
+                &mut outcome
+            ),
+            Some((window, a))
+        );
+        assert_eq!(
+            engine.apply_app_rule_outcome(
+                window,
+                space,
+                false,
+                effects(rift_core::rules::Focus::Leave),
+                &mut outcome
+            ),
+            None
+        );
+    }
+
     /// A rule that no longer floats a floating window unfloats it.
     #[test]
     fn a_rule_that_no_longer_floats_a_window_unfloats_it() {
@@ -6929,12 +6968,12 @@ mod tests {
         let effects = crate::model::app_rules::AppRuleEffects {
             source_workspace: None,
             workspace_id: a,
-            floating: false,
-            position: None,
-            size: None,
-            respect_min_size: false,
-            focus: false,
-            was_rule_floating: true,
+            placement: rift_core::rules::Placement::Tiled {
+                size: rift_core::rules::Size::Keep,
+            },
+            min_size: rift_core::rules::MinSize::Ignore,
+            focus: rift_core::rules::Focus::Leave,
+            earlier: rift_core::rules::EarlierRule::Floated,
         };
         let _ = engine.apply_app_rule_outcome(
             window,

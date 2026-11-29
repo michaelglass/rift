@@ -2071,6 +2071,12 @@ holds `GestureSpace::{Scrolling(Strip::{Populated, Empty}), Other(mode), NoWorks
 reactor's empty-strip override no longer writes a stand-in mode. `gesture_mode` (the router)
 maps it to the gesture actor's mode, the reasons in place. Plants 2/2.
 
+**C4-1 (2026-11-29): a rule's outcome applied from typed effects.** `AppRuleEffects { placement,
+min_size, focus, earlier: EarlierRule }` built from the `Managed` action (`Managed::no_rule()` for
+no rule); `rules::{should_float, floating_request, tiled_request, focus_on_transition}`;
+`Home::rehomed` names the re-homing's placed-by. Plain reads: the rule context fallback, the
+persistence match. Plants 8/8 (two first survived, now pinned).
+
 ### Follow-ups (named, not scheduled)
 
 - **Checked 2026-11-29, not a bug: `is_window_in_active_workspace(space, wid)` is true for a
@@ -2108,7 +2114,7 @@ maps it to the gesture actor's mode, the reasons in place. Plants 2/2.
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: config C4 (applying a rule's outcome: apply_app_rule_outcome/resize, the assignment's context fallback and persistence match, rehomed placed_by; AppRuleEffects typed), then the persistence slice's shape.
+- Next: config C4-2 (the rule float, frame and focus decisions folded into Roc), then the persistence slice's shape.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

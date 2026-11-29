@@ -5792,7 +5792,7 @@ impl Reactor {
             let Some(window) = self.stores.state.windows.window(placement.window) else {
                 continue;
             };
-            let frame = if placement.position.is_some() {
+            let frame = if matches!(placement.position, rift_core::rules::Position::At(_)) {
                 let Some(screen) = self.space_state.screen_by_space(placement.space) else {
                     warn!(
                         window = ?placement.window,

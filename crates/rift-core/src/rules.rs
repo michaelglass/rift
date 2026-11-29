@@ -79,6 +79,20 @@ pub enum MinSize {
     Ignore,
 }
 
+impl<S, P, Z> Managed<S, P, Z> {
+    /// A window no rule matches: managed by the heuristics, its workspace and frame left alone,
+    /// not focused, tiled below its minimum if need be.
+    pub fn no_rule() -> Self {
+        Managed {
+            management: Management::Heuristic,
+            workspace: WorkspaceTarget::Stay,
+            placement: Placement::Tiled { size: Size::Keep },
+            focus: Focus::Leave,
+            min_size: MinSize::Ignore,
+        }
+    }
+}
+
 impl<S, P, Z> Action<S, P, Z> {
     /// The management override the rule makes: `false` unmanaged, `true` forced, none for the
     /// heuristics (the claim and admission facts read it so).
@@ -375,6 +389,58 @@ pub fn animates(animate: Animate, global: bool, low_power: impl FnOnce() -> bool
 /// How much a grow or shrink command resizes by (a share of the layout); `ResizeWindowBy` names
 /// its own amount. A setting would be a feature (an upstream suggestion), so it is a constant.
 pub const RESIZE_STEP: f64 = 0.05;
+
+/// Whether an earlier rule (the last rule applied to the window) floated it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EarlierRule {
+    Floated,
+    DidNotFloat,
+}
+
+/// Whether a rule's window floats: the rule floats it, or it floated by itself (not because an
+/// earlier rule floated it).
+pub fn should_float<P, Z>(
+    placement: &Placement<P, Z>,
+    earlier: EarlierRule,
+    was_floating: bool,
+) -> bool {
+    match (placement, earlier) {
+        (Placement::Floating { .. }, _) => true,
+        (Placement::Tiled { .. }, EarlierRule::DidNotFloat) => was_floating,
+        (Placement::Tiled { .. }, EarlierRule::Floated) => false,
+    }
+}
+
+/// A floating rule's placement request: its position and size, if it names either.
+pub fn floating_request<P: Copy, Z: Copy>(
+    placement: &Placement<P, Z>,
+) -> Option<(Position<P>, Size<Z>)> {
+    match placement {
+        Placement::Floating {
+            position: Position::Keep,
+            size: Size::Keep,
+        }
+        | Placement::Tiled { .. } => None,
+        Placement::Floating { position, size } => Some((*position, *size)),
+    }
+}
+
+/// A rule's tiled resize: a tiled rule's size, if the window stays tiled (a floating rule floats).
+pub fn tiled_request<P, Z: Copy>(placement: &Placement<P, Z>, floats: bool) -> Option<Z> {
+    match (placement, floats) {
+        (Placement::Tiled { size: Size::To(size) }, false) => Some(*size),
+        _ => None,
+    }
+}
+
+/// A rule's focus, emitted only for a real transition (the window moved workspace, or its rule's
+/// floating changed): rediscovery reapplies the same rule repeatedly.
+pub fn focus_on_transition(focus: Focus, workspace_changed: bool, floating_changed: bool) -> Focus {
+    match (focus, workspace_changed || floating_changed) {
+        (Focus::Take, true) => Focus::Take,
+        (Focus::Take, false) | (Focus::Leave, _) => Focus::Leave,
+    }
+}
 
 /// The configuration's choices, as a question (the wire form a Roc core answers): layout modes
 /// as the mode switch's [`crate::mode_switch::Mode`].
@@ -754,5 +820,46 @@ mod tests {
             !animates(Animate::Global, false, never),
             "off: low power unasked"
         );
+    }
+
+    #[test]
+    fn a_rule_floats_places_resizes_and_focuses_as_its_effects_say() {
+        let floating = |position, size| Placement::<u8, u8>::Floating { position, size };
+        let tiled = |size| Placement::<u8, u8>::Tiled { size };
+        assert!(should_float(
+            &floating(Position::Keep, Size::Keep),
+            EarlierRule::Floated,
+            false
+        ));
+        assert!(
+            should_float(&tiled(Size::Keep), EarlierRule::DidNotFloat, true),
+            "floated by itself"
+        );
+        assert!(
+            !should_float(&tiled(Size::Keep), EarlierRule::Floated, true),
+            "an earlier rule's float"
+        );
+        assert!(!should_float(
+            &tiled(Size::Keep),
+            EarlierRule::DidNotFloat,
+            false
+        ));
+        assert_eq!(floating_request(&floating(Position::Keep, Size::Keep)), None);
+        assert_eq!(
+            floating_request(&floating(Position::At(1), Size::Keep)),
+            Some((Position::At(1), Size::Keep))
+        );
+        assert_eq!(floating_request(&tiled(Size::To(2))), None);
+        assert_eq!(tiled_request(&tiled(Size::To(2)), false), Some(2));
+        assert_eq!(
+            tiled_request(&tiled(Size::To(2)), true),
+            None,
+            "it floats by itself"
+        );
+        assert_eq!(tiled_request(&tiled(Size::Keep), false), None);
+        assert_eq!(focus_on_transition(Focus::Take, true, false), Focus::Take);
+        assert_eq!(focus_on_transition(Focus::Take, false, true), Focus::Take);
+        assert_eq!(focus_on_transition(Focus::Take, false, false), Focus::Leave);
+        assert_eq!(focus_on_transition(Focus::Leave, true, true), Focus::Leave);
     }
 }

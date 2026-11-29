@@ -81,17 +81,17 @@ pub struct AppRuleEffects {
     /// Source captured by the membership mutation, used only to update layout projections.
     pub source_workspace: Option<VirtualWorkspaceId>,
     pub workspace_id: VirtualWorkspaceId,
-    pub floating: bool,
-    pub position: Option<AppRulePosition>,
-    pub size: Option<AppRuleSize>,
-    pub respect_min_size: bool,
-    pub focus: bool,
-    pub was_rule_floating: bool,
+    pub placement: rift_core::rules::Placement<AppRulePosition, AppRuleSize>,
+    pub min_size: rift_core::rules::MinSize,
+    /// The rule's focus, emitted only for a real transition.
+    pub focus: rift_core::rules::Focus,
+    /// Whether the rule applied before this one floated the window.
+    pub earlier: rift_core::rules::EarlierRule,
 }
 
 impl AppRuleEffects {
     pub(crate) fn should_float(self, was_floating: bool) -> bool {
-        self.floating || (!self.was_rule_floating && was_floating)
+        rift_core::rules::should_float(&self.placement, self.earlier, was_floating)
     }
 
     pub(crate) fn floating_placement(
@@ -99,14 +99,8 @@ impl AppRuleEffects {
         window: WindowId,
         space: SpaceId,
     ) -> Option<AppRulePlacement> {
-        (self.floating && (self.position.is_some() || self.size.is_some())).then_some(
-            AppRulePlacement {
-                window,
-                space,
-                position: self.position,
-                size: self.size,
-            },
-        )
+        let (position, size) = rift_core::rules::floating_request(&self.placement)?;
+        Some(AppRulePlacement { window, space, position, size })
     }
 
     pub(crate) fn tiled_resize(
@@ -115,11 +109,13 @@ impl AppRuleEffects {
         space: SpaceId,
         was_floating: bool,
     ) -> Option<AppRuleResize> {
-        (!self.should_float(was_floating)).then_some(AppRuleResize {
+        let size =
+            rift_core::rules::tiled_request(&self.placement, self.should_float(was_floating))?;
+        Some(AppRuleResize {
             window,
             space,
             workspace_id: self.workspace_id,
-            size: self.size?,
+            size,
         })
     }
 }
@@ -152,14 +148,15 @@ pub(crate) type AppRuleFrame = rift_core::placement::RuleFrame<AppRulePlacement,
 pub(crate) struct AppRulePlacement {
     pub(crate) window: WindowId,
     pub(crate) space: SpaceId,
-    pub(crate) position: Option<AppRulePosition>,
-    pub(crate) size: Option<AppRuleSize>,
+    pub(crate) position: rift_core::rules::Position<AppRulePosition>,
+    pub(crate) size: rift_core::rules::Size<AppRuleSize>,
 }
 
 impl AppRulePlacement {
     pub(crate) fn resolve_frame(self, current: CGRect, screen: CGRect) -> CGRect {
+        use rift_core::rules::{Position, Size};
         let mut frame = current;
-        if let Some(size) = self.size {
+        if let Size::To(size) = self.size {
             if let Some(width) = size.w {
                 frame.size.width = width;
             }
@@ -167,7 +164,7 @@ impl AppRulePlacement {
                 frame.size.height = height;
             }
         }
-        if let Some(position) = self.position {
+        if let Position::At(position) = self.position {
             let travel_x = (screen.size.width - frame.size.width).max(0.0);
             let travel_y = (screen.size.height - frame.size.height).max(0.0);
             frame.origin = CGPoint::new(

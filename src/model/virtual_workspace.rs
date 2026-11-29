@@ -301,6 +301,16 @@ impl Home {
     }
 
     /// Who chose a placed home; `None` for a home with no Space.
+    /// The home on `display`, showing `space`, that a re-homing gives: a placed home keeps who
+    /// placed it; an unplaced one is placed by rift now (automatic).
+    pub fn rehomed(&self, space: SpaceId, display: String) -> Home {
+        let by = match self {
+            Home::Space { by, .. } | Home::OnDisplay { by, .. } => *by,
+            Home::Unplaced | Home::DisplayOnly(_) => PlacedBy::Automatic,
+        };
+        Home::OnDisplay { space, display, by }
+    }
+
     pub fn placed_by(&self) -> Option<PlacedBy> {
         match self {
             Home::Space { by, .. } | Home::OnDisplay { by, .. } => Some(*by),
@@ -2912,53 +2922,19 @@ impl WorkspaceStore {
             }));
         }
 
-        // The managed rule's effects, as the assignment below still reads them (config slice C4
-        // types the effects). An unmanaged rule is rejected above (its override is an ignoring
+        // The rule's effects. An unmanaged rule is rejected above (its override is an ignoring
         // rule, which the admission vetoes); it reaches here only if a Roc admission differs,
-        // reported, and then it takes no effects.
-        let (workspace, floating, position, size, respect_min_size, focus) = {
-            use rift_core::rules::{
-                Action, Focus, Managed, MinSize, Placement, Position, Size, WorkspaceTarget,
-            };
-            match rule_decision {
-                None | Some(Action::Unmanaged { .. }) => (None, false, None, None, false, false),
-                Some(Action::Managed(Managed {
-                    workspace,
-                    placement,
-                    focus,
-                    min_size,
-                    ..
-                })) => {
-                    let workspace = match workspace {
-                        WorkspaceTarget::To(selector) => Some(selector),
-                        WorkspaceTarget::Stay => None,
-                    };
-                    let size_of = |size: Size<_>| match size {
-                        Size::To(size) => Some(size),
-                        Size::Keep => None,
-                    };
-                    let (floating, position, size) = match placement {
-                        Placement::Tiled { size } => (false, None, size_of(size)),
-                        Placement::Floating { position, size } => (
-                            true,
-                            match position {
-                                Position::At(position) => Some(position),
-                                Position::Keep => None,
-                            },
-                            size_of(size),
-                        ),
-                    };
-                    (
-                        workspace,
-                        floating,
-                        position,
-                        size,
-                        min_size == MinSize::Respect,
-                        focus == Focus::Take,
-                    )
-                }
-            }
+        // reported, and then it takes none, as a window no rule matches.
+        use rift_core::rules::{Action, EarlierRule, Managed, Placement, WorkspaceTarget};
+        let managed = match rule_decision {
+            Some(Action::Managed(managed)) => managed,
+            None | Some(Action::Unmanaged { .. }) => Managed::no_rule(),
         };
+        let workspace = match &managed.workspace {
+            WorkspaceTarget::To(selector) => Some(selector.clone()),
+            WorkspaceTarget::Stay => None,
+        };
+        let floating = matches!(managed.placement, Placement::Floating { .. });
         let selected = workspace
             .as_ref()
             .and_then(|selector| {
@@ -2990,18 +2966,21 @@ impl WorkspaceStore {
             return Err(WorkspaceError::AssignmentFailed);
         }
         let was_rule_floating = window_store.replace_rule_floating(window_id, floating);
-        // Focus is a placement side effect, not persistent state. Rediscovery may
-        // reapply the same rule repeatedly, so only emit it for a real transition.
-        let focus = focus && (workspace_changed || was_rule_floating != floating);
         Ok(AppRuleResult::Managed(AppRuleEffects {
             source_workspace: prior_assignment,
             workspace_id,
-            floating,
-            position,
-            size,
-            respect_min_size,
-            focus,
-            was_rule_floating,
+            placement: managed.placement,
+            min_size: managed.min_size,
+            focus: rift_core::rules::focus_on_transition(
+                managed.focus,
+                workspace_changed,
+                was_rule_floating != floating,
+            ),
+            earlier: if was_rule_floating {
+                EarlierRule::Floated
+            } else {
+                EarlierRule::DidNotFloat
+            },
         }))
     }
 
@@ -3037,6 +3016,11 @@ mod tests {
     use slotmap::SlotMap;
 
     use super::*;
+
+    /// Whether an assignment floats its window.
+    fn floats(effects: &AppRuleEffects) -> bool {
+        matches!(effects.placement, rift_core::rules::Placement::Floating { .. })
+    }
     use crate::common::config::WorkspaceLayoutRule;
 
     /// `saved`, a saved store, loaded and checked as a file's is.
@@ -5007,7 +4991,7 @@ mod tests {
             None,
             None,
         );
-        assert!(assignment.floating);
+        assert!(floats(&assignment));
 
         manager.remove_window(&mut window_store.view_mut(), w_float);
 
@@ -5023,7 +5007,7 @@ mod tests {
             None,
             None,
         );
-        assert!(assignment_again.floating);
+        assert!(floats(&assignment_again));
 
         // 2. Match by app_name
         let w_name = WindowId::new(20, 2);
@@ -5100,7 +5084,7 @@ mod tests {
             Some("AXWindow"),
             Some("AXDialog"),
         );
-        assert!(ax_assignment.floating);
+        assert!(floats(&ax_assignment));
 
         // 5. Workspace name resolution
         let w_named = WindowId::new(50, 6);
@@ -5137,7 +5121,7 @@ mod tests {
             None,
             None,
         );
-        assert!(!bw2_initial_assignment.floating);
+        assert!(!floats(&bw2_initial_assignment));
         let bw2_updated_assignment = assign(
             &mut manager,
             &mut window_store.view_mut(),
@@ -5161,7 +5145,7 @@ mod tests {
             .0;
         assert_eq!(bw2_initial_assignment.workspace_id, expected_initial);
         assert_eq!(bw2_updated_assignment.workspace_id, expected_updated);
-        assert!(bw2_updated_assignment.floating);
+        assert!(floats(&bw2_updated_assignment));
     }
 
     #[test]
@@ -5226,5 +5210,18 @@ mod tests {
             .collect();
         assert_eq!(displays, vec![(first, vec!["right".to_string()])]);
         assert_eq!(store.reading(windows.view()).workspace_space(first), Some(b));
+    }
+
+    /// A re-homing keeps who placed a placed home, and places an unplaced one automatically.
+    #[test]
+    fn a_rehomed_home_keeps_its_placer_or_is_placed_automatically() {
+        let space = SpaceId::new(71);
+        let user = Home::placed(space, None, PlacedBy::User);
+        assert_eq!(user.rehomed(space, "d".into()).placed_by(), Some(PlacedBy::User));
+        assert_eq!(Home::Unplaced.rehomed(space, "d".into()), Home::OnDisplay {
+            space,
+            display: "d".into(),
+            by: PlacedBy::Automatic
+        });
     }
 }
