@@ -1951,14 +1951,19 @@ Roc** (policy (a)).
 
 ### Follow-ups (named, not scheduled)
 
-- **`is_window_in_active_workspace(space, wid)` is true for a window of another Space's
-  workspace** (`src/model/virtual_workspace.rs`). It reads `assigned_on(space, wid)`: a window
+- **Checked 2026-11-29, not a bug: `is_window_in_active_workspace(space, wid)` is true for a
+  window of another Space's workspace** (`src/model/virtual_workspace.rs`). Of its five callers,
+  three guard with the window's own Space first or ask about that Space's own layout; reactor
+  `transfer_frame` reads a window still assigned elsewhere as tiled on the target, but its tile
+  lookup then finds none and falls through to the same path; `mouse_raise` asks about the hovered
+  window's physical Space, where raising a visible window is right. As first noted: It reads `assigned_on(space, wid)`: a window
   assigned to a workspace on another Space reads as none there, and none answers true ("in the
   active workspace"), as does a window in no workspace. A caller filtering "the windows to show on
   this Space" would then show another display's window. To check as a possible bug in the reverse
   sweep after E1k (who calls it, with which windows), same treatment: a failing test and a fix if
   reachable, unrepresentable if not.
-- **`rejection_needs_removal(state, layout, wid, space)` reads only the event's Space**
+- **Fixed 2026-11-29 (case 6 of the grouped upstream note): `rejection_needs_removal(state,
+  layout, wid, space)` reads only the event's Space**
   (`src/actor/reactor/utils.rs`, from window discovery). A rejected window needs removal if it is
   assigned on `space` or floating; one assigned to a workspace on another Space, and not floating,
   reads as needing none, so it could stay in that workspace's records after its rule rejected it.
@@ -2882,12 +2887,13 @@ tests: rift's one caller passes no group output, and the bar comes through
 **Upstream PR candidate, one root cause (fixed in the fork 2026-11-29; the owner decides,
 nothing opened):** a window's state written under a workspace it is not assigned to. Upstream's
 `workspace_for_window(space, wid)` answers "the window's workspace, if that workspace is on
-`space`"; five call sites read it where they meant the window's own workspace, four of them adding
+`space`"; six call sites read it where they meant the window's own workspace, four of them adding
 `.or_else(active_workspace(space))`, so a window whose workspace is on another Space got the other
 Space's active workspace. The proposed change, as the fork has it: the Space-scoped lookup is
 renamed `assigned_on(space, wid)` and documented as never falling back, "its own workspace" is the
-store's `workspace_for_window(wid)`, and no call site falls back to the active workspace. One PR in
-the spirit of #697, each bug a test case (each failed first in the fork):
+store's `workspace_for_window(wid)`, and no call site falls back to the active workspace or reads
+the assignment through one Space when it means the window's own. One PR in the spirit of #697,
+each bug a test case (each failed first in the fork):
 1. The floating toggle (Float) left the window in its own tree while it floated, when the command
    came from another display (the 2026-11-28 fix above):
    `a_window_floated_from_another_displays_command_leaves_its_own_tree`.
@@ -2904,6 +2910,12 @@ the spirit of #697, each bug a test case (each failed first in the fork):
 5. A floating window's drag that only leaves (unadmitted at the release) stored its release frame
    under the destination display's active workspace:
    `a_leaving_floating_drag_stores_no_position_under_the_destinations_workspace` (reactor tests).
+
+6. A window its rule rejects at discovery on one display, while assigned to a workspace on another
+   and not floating, was not removed (`rejection_needs_removal` read the assignment on the
+   discovery's Space only), so it stayed tiled there:
+   `a_window_rejected_on_another_display_is_removed_from_its_old_workspace` (reactor tests). The
+   test drives discovery's assignment directly with the two Spaces apart.
 
 Cases 1 to 4 need the command's Space and rift's focused window apart: macOS's active display
 moving without a `WindowFocused` (a click on another display's desktop, or an unmanaged app). The

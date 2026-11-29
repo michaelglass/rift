@@ -16689,3 +16689,61 @@ fn a_leaving_floating_drag_stores_no_position_under_the_destinations_workspace()
         None
     );
 }
+
+/// A window a rule rejects at discovery on another display is removed even though its workspace
+/// is on its old display: rejection_needs_removal read its assignment through the discovery's
+/// Space only, so it kept its membership there.
+#[test]
+fn a_window_rejected_on_another_display_is_removed_from_its_old_workspace() {
+    let settings = crate::common::config::VirtualWorkspaceSettings {
+        default_workspace_count: 2,
+        app_rules: vec![crate::common::config::AppWorkspaceRule {
+            app_id: Some("com.testapp1".into()),
+            title_substring: Some("reject me".into()),
+            manage: Some(false),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let (mut apps, mut reactor) = (Apps::new(), test_reactor_with_workspace_settings(&settings));
+    reactor.config.virtual_workspaces = settings;
+    let (space1, space2) = (SpaceId::new(1), SpaceId::new(2));
+    let left = CGRect::new(CGPoint::ZERO, CGSize::new(1000., 1000.));
+    let right = CGRect::new(CGPoint::new(1000., 0.), CGSize::new(1000., 1000.));
+    reactor.handle_event(space_state_event(vec![left, right], vec![
+        Some(space1),
+        Some(space2),
+    ]));
+    let window = WindowId::new(1, 1);
+    make_active_app(&mut apps, &mut reactor, 1, make_windows(1), Some(window));
+    assert!(
+        reactor.test_workspace_for_window(space1, window).is_some(),
+        "managed on space1"
+    );
+    assert!(
+        !reactor.stores.layout.layout_engine.is_window_floating(window),
+        "tiled"
+    );
+    reactor.stores.state.windows.window_mut(window).unwrap().info.title = "reject me".into();
+
+    let app = crate::actor::app::AppInfo {
+        bundle_id: Some("com.testapp1".into()),
+        localized_name: Some("testapp1".into()),
+    };
+    let (_, removal) = crate::actor::reactor::events::window_discovery::assign_window(
+        &mut reactor.stores.state,
+        &mut reactor.stores.layout,
+        window,
+        space2,
+        Some(&app),
+        true,
+    );
+    assert!(
+        !reactor.stores.state.windows().is_admitted(window),
+        "the rule rejected it"
+    );
+    assert!(
+        matches!(removal, Some(LayoutEvent::WindowRemoved(w)) if w == window),
+        "removal: {removal:?}"
+    );
+}

@@ -226,7 +226,6 @@ pub(crate) fn assign_window<'a>(
     reapply: bool,
 ) -> (Option<AppRuleEffects>, Option<LayoutEvent>) {
     let context = context.into();
-    let space = context.space;
     let result = if let Some(window) = state.windows.window(wid) {
         let (title, role, subrole) = (
             window.info.title.clone(),
@@ -255,7 +254,7 @@ pub(crate) fn assign_window<'a>(
         Ok(Some(AppRuleResult::Managed(effects))) => (Some(effects), None),
         Ok(Some(AppRuleResult::Rejected(_))) => (
             None,
-            utils::rejection_needs_removal(state, layout, wid, space)
+            utils::rejection_needs_removal(state, layout, wid)
                 .then_some(LayoutEvent::WindowRemoved(wid)),
         ),
         Err(error) => {
