@@ -405,7 +405,7 @@ impl LayoutEngine {
     /// layout found, a borrowed system) are moved into the variant it names. A different word is
     /// reported; one of another kind, or one the facts cannot fill, leaves the Rust answer.
     /// Payloads never cross.
-    fn routing<
+    pub(crate) fn routing<
         A: rift_core::routing::RouteAsk<
                 Question = rift_core::routing::RouteQuestion,
                 Choice = rift_core::routing::RouteChoice,
@@ -1019,7 +1019,9 @@ impl LayoutEngine {
         for wid in plan.rejoin {
             use rift_core::mode_switch::Rejoining;
             workspace.layout_system.update(WindowChange::Add(new_layout, wid, None));
-            match rift_core::mode_switch::rejoining(window_store.is_temporarily_unavailable(wid)) {
+            match Self::moding(&rift_core::mode_switch::RejoiningAsk {
+                unavailable: window_store.is_temporarily_unavailable(wid),
+            }) {
                 Rejoining::SitsOut => {
                     workspace.layout_system.set_window_participation(wid, false);
                 }
@@ -2598,8 +2600,10 @@ impl LayoutEngine {
                     Floats::Tiles
                 };
                 use rift_core::event_routing::ObservedSource;
-                let observed =
-                    rift_core::event_routing::observed_source(source_workspace, &target_workspace);
+                let observed = Self::eventing(rift_core::event_routing::ObservedSourceAsk {
+                    source: source_workspace,
+                    target: target_workspace,
+                });
                 let relocated = match observed {
                     ObservedSource::Elsewhere(source) => self.relocate_window_to_workspace(
                         window_store,
@@ -2693,7 +2697,7 @@ impl LayoutEngine {
                         (Some(_), Some(_)) => Kept::Gone,
                         _ => Kept::Nothing,
                     };
-                    match rift_core::event_routing::reselect(kept) {
+                    match Self::eventing(rift_core::event_routing::ReselectAsk(kept)) {
                         Reselect::Select { window, layout } => {
                             self.workspaces[target_workspace]
                                 .layout_system
@@ -4354,7 +4358,7 @@ impl LayoutEngine {
                 };
                 let shown = self.workspaces.reading(window_store.read()).active_workspace(space)
                     == Some(workspace_id);
-                match rift_core::mode_switch::relaid(shown) {
+                match Self::moding(&rift_core::mode_switch::RelaidAsk { shown }) {
                     rift_core::mode_switch::Relaid::Shown => EventResponse {
                         raise_windows: self
                             .workspaces

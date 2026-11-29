@@ -1009,6 +1009,130 @@ mod tests {
         assert_eq!(family.divergences(), 9);
     }
 
+    /// E1k's words are the Roc core's too: a refused activation where Rust shows, a Global repair
+    /// where Rust shows the first workspace, a window staying where Rust relocates it, and a kept
+    /// selection let go are what happen, counted; a word naming a payload the facts do not have (the
+    /// first workspace of a Space with none, a relocation from no source, a selection the layout no
+    /// longer holds) leaves the Rust answer, counted.
+    #[test]
+    fn an_e1k_word_is_the_roc_cores() {
+        use rift_core::event_routing::{
+            EventRouteChoice, Kept, ObservedSource, ObservedSourceAsk, Reselect, ReselectAsk,
+        };
+        use rift_core::routing::{ActivateAsk, InitialAsk, RouteChoice};
+        use rift_core::workspaces::{
+            Activate, ActivateRefusal, Defaults, GlobalRepair, Initial, InitialFacts,
+        };
+
+        use super::{Family, Report, filled_under};
+        let family = Family::new();
+        let defaults = Defaults { count: 3, default: 1, max: 10 };
+        // Acts.
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                ActivateAsk { home: Some(1u8), space: 1 },
+                RouteChoice::Activate(Activate::Refused(ActivateRefusal::Foreign))
+            ),
+            Activate::Refused(ActivateRefusal::Foreign)
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                InitialAsk {
+                    facts: InitialFacts::Unshown {
+                        first: Some(7u8),
+                        repair: GlobalRepair::Available
+                    },
+                    defaults
+                },
+                RouteChoice::Initial(Initial::RepairGlobal)
+            ),
+            Initial::RepairGlobal
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                ObservedSourceAsk { source: Some(2u8), target: 1 },
+                EventRouteChoice::Observed(ObservedSource::Here)
+            ),
+            ObservedSource::Here
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                ReselectAsk(Kept::Held { window: 'w', layout: 'L' }),
+                EventRouteChoice::Reselect(Reselect::Nothing)
+            ),
+            Reselect::Nothing
+        );
+        assert_eq!(family.divergences(), 4);
+        // The same word: the first workspace is the facts' own, nothing counted.
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                InitialAsk {
+                    facts: InitialFacts::Unshown {
+                        first: Some(7u8),
+                        repair: GlobalRepair::Available
+                    },
+                    defaults
+                },
+                RouteChoice::Initial(Initial::ShowFirst(()))
+            ),
+            Initial::ShowFirst(7)
+        );
+        assert_eq!(family.divergences(), 4);
+        // Unfillable: the Rust answer stands.
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                InitialAsk {
+                    facts: InitialFacts::<u8>::Unshown {
+                        first: None,
+                        repair: GlobalRepair::Unavailable
+                    },
+                    defaults
+                },
+                RouteChoice::Initial(Initial::ShowFirst(()))
+            ),
+            Initial::CreateDefaults { count: 3, selected: 1 }
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                ObservedSourceAsk { source: None::<u8>, target: 1 },
+                EventRouteChoice::Observed(ObservedSource::Elsewhere(()))
+            ),
+            ObservedSource::Discovered
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                ReselectAsk(Kept::<char, char>::Gone),
+                EventRouteChoice::Reselect(Reselect::Select { window: (), layout: () })
+            ),
+            Reselect::Nothing
+        );
+        assert_eq!(family.divergences(), 7);
+    }
+
     use rift_core::focus::plain::Desktop;
     use rift_core::lifecycle::WorkspaceMode;
     use rift_core::plain::Fact;

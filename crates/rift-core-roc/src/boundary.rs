@@ -4509,6 +4509,16 @@ pub(crate) fn engine_mode_question(
             }),
             Tag::Refocus
         ),
+        Q::Relaid(ask) => union!(
+            BoundaryModeQuestion,
+            BoundaryModeQuestionPayload.relaid(ask.shown),
+            Tag::Relaid
+        ),
+        Q::Rejoining(ask) => union!(
+            BoundaryModeQuestion,
+            BoundaryModeQuestionPayload.rejoining(ask.unavailable),
+            Tag::Rejoining
+        ),
     }
 }
 
@@ -4597,6 +4607,18 @@ pub(crate) fn engine_mode_choice(
         Tag::Refocus => C::Refocus(from_selection_wire(unsafe {
             *choice.borrow_payload_refocus_unchecked()
         })),
+        Tag::Relaid => C::Relaid(match unsafe { *choice.borrow_payload_relaid_unchecked() } {
+            abi::BoundaryRelaidWire::Shown => rift_core::mode_switch::Relaid::Shown,
+            abi::BoundaryRelaidWire::Hidden => rift_core::mode_switch::Relaid::Hidden,
+        }),
+        Tag::Rejoining => {
+            C::Rejoining(match unsafe { *choice.borrow_payload_rejoining_unchecked() } {
+                abi::BoundaryRejoiningWire::Participates => {
+                    rift_core::mode_switch::Rejoining::Participates
+                }
+                abi::BoundaryRejoiningWire::SitsOut => rift_core::mode_switch::Rejoining::SitsOut,
+            })
+        }
     }
 }
 
@@ -5227,6 +5249,52 @@ pub(crate) fn engine_route_question(
             BoundaryRouteQuestionPayload.strip_scroll(edge.is_some()),
             Tag::StripScroll
         ),
+        Q::Activate(listing) => {
+            use rift_core::workspaces::Listing;
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.activate(match listing {
+                    Listing::Unlisted => abi::BoundaryListingWire::Unlisted,
+                    Listing::Here => abi::BoundaryListingWire::Here,
+                    Listing::Elsewhere => abi::BoundaryListingWire::Elsewhere,
+                }),
+                Tag::Activate
+            )
+        }
+        Q::Initial { facts, defaults } => {
+            use abi::BoundaryInitialFactsWireTag as K;
+            use rift_core::workspaces::{GlobalRepair, InitialFacts};
+            let facts = match facts {
+                InitialFacts::Shown => union!(
+                    BoundaryInitialFactsWire,
+                    BoundaryInitialFactsWirePayload.shown,
+                    K::Shown
+                ),
+                InitialFacts::Unshown { first, repair } => union!(
+                    BoundaryInitialFactsWire,
+                    BoundaryInitialFactsWirePayload.unshown(abi::BoundaryUnshownWire {
+                        first: first.is_some(),
+                        repair: match repair {
+                            GlobalRepair::Available => abi::BoundaryGlobalRepairWire::Available,
+                            GlobalRepair::Unavailable => {
+                                abi::BoundaryGlobalRepairWire::Unavailable
+                            }
+                        },
+                    }),
+                    K::Unshown
+                ),
+            };
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.initial(abi::BoundaryInitialQuestion {
+                    facts,
+                    count: defaults.count as u64,
+                    default: defaults.default as u64,
+                    max: defaults.max as u64,
+                }),
+                Tag::Initial
+            )
+        }
     }
 }
 
@@ -5573,6 +5641,35 @@ pub(crate) fn engine_route_choice(
                     abi::BoundaryStripScrollWire::AtEdge => StripScroll::AtEdge(()),
                 })
             }
+            Tag::Activate => {
+                use rift_core::workspaces::{Activate, ActivateRefusal};
+                let w = *choice.borrow_payload_activate_unchecked();
+                C::Activate(match w.tag {
+                    abi::BoundaryActivateWireTag::Show => Activate::Show,
+                    abi::BoundaryActivateWireTag::Refused => {
+                        Activate::Refused(match *w.borrow_payload_refused_unchecked() {
+                            abi::BoundaryActivateRefusalWire::Missing => ActivateRefusal::Missing,
+                            abi::BoundaryActivateRefusalWire::Foreign => ActivateRefusal::Foreign,
+                        })
+                    }
+                })
+            }
+            Tag::Initial => {
+                use rift_core::workspaces::Initial;
+                let w = *choice.borrow_payload_initial_unchecked();
+                C::Initial(match w.tag {
+                    abi::BoundaryInitialWireTag::AlreadyShown => Initial::AlreadyShown,
+                    abi::BoundaryInitialWireTag::ShowFirst => Initial::ShowFirst(()),
+                    abi::BoundaryInitialWireTag::RepairGlobal => Initial::RepairGlobal,
+                    abi::BoundaryInitialWireTag::CreateDefaults => {
+                        let d = *w.borrow_payload_create_defaults_unchecked();
+                        Initial::CreateDefaults {
+                            count: d.count as usize,
+                            selected: d.selected as usize,
+                        }
+                    }
+                })
+            }
         }
     }
 }
@@ -5769,6 +5866,30 @@ pub(crate) fn engine_event_question(
                 Tag::Membership
             )
         }
+        Q::Observed(relation) => {
+            use rift_core::event_routing::SourceRelation;
+            union!(
+                BoundaryEventRouteQuestion,
+                BoundaryEventRouteQuestionPayload.observed(match relation {
+                    SourceRelation::Discovered => abi::BoundarySourceRelationWire::Discovered,
+                    SourceRelation::Target => abi::BoundarySourceRelationWire::Target,
+                    SourceRelation::Other => abi::BoundarySourceRelationWire::Other,
+                }),
+                Tag::Observed
+            )
+        }
+        Q::Reselect(kept) => {
+            use rift_core::event_routing::Kept;
+            union!(
+                BoundaryEventRouteQuestion,
+                BoundaryEventRouteQuestionPayload.reselect(match kept {
+                    Kept::Nothing => abi::BoundaryKeptWire::Nothing,
+                    Kept::Held { .. } => abi::BoundaryKeptWire::Held,
+                    Kept::Gone => abi::BoundaryKeptWire::Gone,
+                }),
+                Tag::Reselect
+            )
+        }
     }
 }
 
@@ -5867,6 +5988,23 @@ pub(crate) fn engine_event_choice(
                         MembershipRemoval::FromItsTree { workspace: (), space: () }
                     }
                     abi::BoundaryMembershipRemovalWire::ScrubAll => MembershipRemoval::ScrubAll,
+                })
+            }
+            Tag::Observed => {
+                use rift_core::event_routing::ObservedSource;
+                C::Observed(match *choice.borrow_payload_observed_unchecked() {
+                    abi::BoundaryObservedSourceWire::Elsewhere => ObservedSource::Elsewhere(()),
+                    abi::BoundaryObservedSourceWire::Here => ObservedSource::Here,
+                    abi::BoundaryObservedSourceWire::Discovered => ObservedSource::Discovered,
+                })
+            }
+            Tag::Reselect => {
+                use rift_core::event_routing::Reselect;
+                C::Reselect(match *choice.borrow_payload_reselect_unchecked() {
+                    abi::BoundaryReselectWire::Select => {
+                        Reselect::Select { window: (), layout: () }
+                    }
+                    abi::BoundaryReselectWire::Nothing => Reselect::Nothing,
                 })
             }
         }

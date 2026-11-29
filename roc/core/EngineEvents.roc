@@ -67,6 +67,17 @@ EngineEvents := [].{
 					Known => Membership(FromItsTree)
 					Unknown => Membership(ScrubAll)
 				}
+			Observed(relation) =>
+				match relation {
+					Discovered => Observed(Discovered)
+					Target => Observed(Here)
+					Other => Observed(Elsewhere)
+				}
+			Reselect(kept) =>
+				match kept {
+					Held => Reselect(Select)
+					_ => Reselect(Nothing)
+				}
 			RuleFocus(q) =>
 				match q.focus {
 					Requested(Another) => RuleFocus(Defer)

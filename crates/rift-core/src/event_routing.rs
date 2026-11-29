@@ -451,6 +451,8 @@ pub enum EventRouteQuestion {
         change: LayoutChange,
     },
     Membership(Assignment<(), ()>),
+    Observed(SourceRelation),
+    Reselect(Kept<(), ()>),
 }
 
 /// An event routing answer, as words.
@@ -465,6 +467,8 @@ pub enum EventRouteChoice {
     Settle(Settle),
     RuleFocus(RuleFocusRoute<(), ()>),
     Membership(MembershipRemoval<(), ()>),
+    Observed(ObservedSource<()>),
+    Reselect(Reselect<(), ()>),
 }
 
 /// The answer to `question`, from the functions above.
@@ -486,6 +490,10 @@ pub fn choose_event(question: EventRouteQuestion) -> EventRouteChoice {
         EventRouteQuestion::Membership(assignment) => {
             EventRouteChoice::Membership(membership_removal(assignment))
         }
+        EventRouteQuestion::Observed(relation) => {
+            EventRouteChoice::Observed(relation_word(relation))
+        }
+        EventRouteQuestion::Reselect(kept) => EventRouteChoice::Reselect(reselect(kept)),
     }
 }
 
@@ -734,6 +742,98 @@ pub fn reselect<W, L>(kept: Kept<W, L>) -> Reselect<W, L> {
     match kept {
         Kept::Held { window, layout } => Reselect::Select { window, layout },
         Kept::Nothing | Kept::Gone => Reselect::Nothing,
+    }
+}
+
+/// An observed window's source as a word: how it relates to the target (the comparison the
+/// facts' workspaces make, made before they are left behind).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceRelation {
+    Discovered,
+    Target,
+    Other,
+}
+
+/// Where an observed window comes from: the workspaces are the facts' own.
+pub struct ObservedSourceAsk<K> {
+    pub source: Option<K>,
+    pub target: K,
+}
+
+impl<K: PartialEq> ObservedSourceAsk<K> {
+    fn relation(&self) -> SourceRelation {
+        match &self.source {
+            None => SourceRelation::Discovered,
+            Some(source) if source == &self.target => SourceRelation::Target,
+            Some(_) => SourceRelation::Other,
+        }
+    }
+}
+
+impl<K: PartialEq> crate::routing::RouteAsk for ObservedSourceAsk<K> {
+    type Answer = ObservedSource<K>;
+    type Word = ObservedSource<()>;
+
+    event_word!(Observed, ObservedSource<()>);
+
+    fn question(&self) -> EventRouteQuestion { EventRouteQuestion::Observed(self.relation()) }
+
+    fn word(&self) -> Self::Word { relation_word(self.relation()) }
+
+    fn answer(self) -> Self::Answer { observed_source(self.source, &self.target) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        match (word, self.source) {
+            (ObservedSource::Discovered, _) => Ok(ObservedSource::Discovered),
+            (ObservedSource::Here, _) => Ok(ObservedSource::Here),
+            (ObservedSource::Elsewhere(()), Some(source)) => Ok(ObservedSource::Elsewhere(source)),
+            (_, source) => Err(Self { source, target: self.target }),
+        }
+    }
+}
+
+/// [`observed_source`] on a relation word (its workspaces compared before they were left behind).
+pub fn relation_word(relation: SourceRelation) -> ObservedSource<()> {
+    match relation {
+        SourceRelation::Discovered => ObservedSource::Discovered,
+        SourceRelation::Target => ObservedSource::Here,
+        SourceRelation::Other => ObservedSource::Elsewhere(()),
+    }
+}
+
+impl<W, L> Kept<W, L> {
+    fn word(&self) -> Kept<(), ()> {
+        match self {
+            Kept::Nothing => Kept::Nothing,
+            Kept::Held { .. } => Kept::Held { window: (), layout: () },
+            Kept::Gone => Kept::Gone,
+        }
+    }
+}
+
+/// Whether the kept selection is selected again: the window and layout are the facts' own.
+pub struct ReselectAsk<W, L>(pub Kept<W, L>);
+
+impl<W, L> crate::routing::RouteAsk for ReselectAsk<W, L> {
+    type Answer = Reselect<W, L>;
+    type Word = Reselect<(), ()>;
+
+    event_word!(Reselect, Reselect<(), ()>);
+
+    fn question(&self) -> EventRouteQuestion { EventRouteQuestion::Reselect(self.0.word()) }
+
+    fn word(&self) -> Self::Word { reselect(self.0.word()) }
+
+    fn answer(self) -> Self::Answer { reselect(self.0) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        match (word, self.0) {
+            (Reselect::Nothing, _) => Ok(Reselect::Nothing),
+            (Reselect::Select { .. }, Kept::Held { window, layout }) => {
+                Ok(Reselect::Select { window, layout })
+            }
+            (_, kept) => Err(Self(kept)),
+        }
     }
 }
 

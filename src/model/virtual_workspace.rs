@@ -2414,7 +2414,10 @@ impl WorkspaceStore {
             default: self.settings.default_workspace,
             max: MAX_WORKSPACES,
         };
-        match rift_core::workspaces::initial(facts, defaults) {
+        match crate::layout_engine::LayoutEngine::routing(rift_core::routing::InitialAsk {
+            facts,
+            defaults,
+        }) {
             Initial::AlreadyShown => {}
             Initial::ShowFirst(id) => {
                 self.set_active_workspace(windows, space, id);
@@ -2697,7 +2700,10 @@ impl WorkspaceStore {
         use rift_core::workspaces::Activate;
         trace_misc("set_active_workspace", || {
             let home = self.reading(windows.read()).workspace_space(workspace_id);
-            match rift_core::workspaces::activate(home, space) {
+            match crate::layout_engine::LayoutEngine::routing(rift_core::routing::ActivateAsk {
+                home,
+                space,
+            }) {
                 Activate::Refused(why) => {
                     error!(?workspace_id, ?space, ?why, "Attempted to activate a workspace");
                     Activate::Refused(why)

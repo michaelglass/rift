@@ -2,7 +2,7 @@
 ## from facts with every payload left behind (the engine puts back the window, the layout found
 ## or the system a route acts on).
 
-import pf.Boundary exposing [RouteQuestion, RouteChoice, CommandKindWire, ForgetWire, PlaceWire, PlacelessWire, FocusWire, MaybeIndex, MaybeMode, SpillWire, BoundaryWire, MaybeRun, FloatFullscreen, SpillTowardWire, WhichWire]
+import pf.Boundary exposing [RouteQuestion, RouteChoice, DefaultsWire, CommandKindWire, ForgetWire, PlaceWire, PlacelessWire, FocusWire, MaybeIndex, MaybeMode, SpillWire, BoundaryWire, MaybeRun, FloatFullscreen, SpillTowardWire, WhichWire]
 
 EngineRoutes := [].{
 
@@ -154,6 +154,25 @@ EngineRoutes := [].{
 				}
 			Rotated(changed) => if changed Rotated(Forget) else Rotated(Kept)
 			StripScroll(at_edge) => if at_edge StripScroll(AtEdge) else StripScroll(Reset)
+			Activate(listing) =>
+				match listing {
+					Unlisted => Activate(Refused(Missing))
+					Here => Activate(Show)
+					Elsewhere => Activate(Refused(Foreign))
+				}
+			Initial(q) =>
+				match q.facts {
+					Shown => Initial(AlreadyShown)
+					Unshown(unshown) =>
+						if unshown.first {
+							Initial(ShowFirst)
+						} else {
+							match unshown.repair {
+								Available => Initial(RepairGlobal)
+								Unavailable => Initial(CreateDefaults(defaults(q.count, q.default, q.max)))
+							}
+						}
+				}
 			Moved(q) =>
 				match q.follow {
 					Follow => Moved(Followed({ across: q.across, placeable: q.placeable }))
@@ -174,6 +193,14 @@ EngineRoutes := [].{
 				}
 		}
 
+
+	## The default set: `count` clamped to 1..max, `default` to the set.
+	defaults : U64, U64, U64 -> DefaultsWire
+	defaults = |count, default, max| {
+		clamped = if count < 1 1 else if count > max max else count
+		selected = if default < clamped - 1 default else clamped - 1
+		{ count: clamped, selected }
+	}
 	same_which : WhichWire, WhichWire -> Bool
 	same_which = |a, b|
 		match a {

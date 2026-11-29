@@ -1007,9 +1007,28 @@ pub enum ActivateRefusal {
 /// `home`: the workspace's Space, if it is listed.
 pub fn activate<S: PartialEq>(home: Option<S>, space: S) -> Activate {
     match home {
-        None => Activate::Refused(ActivateRefusal::Missing),
-        Some(home) if home == space => Activate::Show,
-        Some(_) => Activate::Refused(ActivateRefusal::Foreign),
+        None => Listing::Unlisted,
+        Some(home) if home == space => Listing::Here,
+        Some(_) => Listing::Elsewhere,
+    }
+    .activate()
+}
+
+/// A workspace's listing, as a Space's activation reads it (a word: the comparison made).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listing {
+    Unlisted,
+    Here,
+    Elsewhere,
+}
+
+impl Listing {
+    pub fn activate(self) -> Activate {
+        match self {
+            Listing::Unlisted => Activate::Refused(ActivateRefusal::Missing),
+            Listing::Here => Activate::Show,
+            Listing::Elsewhere => Activate::Refused(ActivateRefusal::Foreign),
+        }
     }
 }
 

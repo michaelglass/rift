@@ -256,6 +256,8 @@ pub enum ModeQuestion<W> {
     Orientation(OrientationAsk),
     Toggled(ToggledAsk<W>),
     Refocus(RefocusAsk<W>),
+    Relaid(RelaidAsk),
+    Rejoining(RejoiningAsk),
 }
 
 /// A stack toggle edit's answer in its wire form: the windows raised are the ask's, put back by
@@ -274,6 +276,8 @@ pub enum ModeChoice<W> {
     Orientation(OrientationEdit),
     Toggled(ToggledWord),
     Refocus(Selection<W>),
+    Relaid(Relaid),
+    Rejoining(Rejoining),
 }
 
 /// The answer to `question` (the wire form's), from the functions above.
@@ -287,6 +291,8 @@ pub fn choose_mode<W: Copy + PartialEq>(question: ModeQuestion<W>) -> ModeChoice
             Toggled::Next => ToggledWord::Next,
         }),
         ModeQuestion::Refocus(a) => ModeChoice::Refocus(refocus(&a.raised, a.selected)),
+        ModeQuestion::Relaid(a) => ModeChoice::Relaid(relaid(a.shown)),
+        ModeQuestion::Rejoining(a) => ModeChoice::Rejoining(rejoining(a.unavailable)),
     }
 }
 
@@ -323,6 +329,8 @@ impl<W> ModeQuestion<W> {
                 selected: a.selected.map(&f),
                 raised: all(a.raised),
             }),
+            ModeQuestion::Relaid(a) => ModeQuestion::Relaid(a),
+            ModeQuestion::Rejoining(a) => ModeQuestion::Rejoining(a),
         }
     }
 }
@@ -357,6 +365,8 @@ impl<W> ModeChoice<W> {
             ModeChoice::Orientation(o) => ModeChoice::Orientation(o),
             ModeChoice::Toggled(t) => ModeChoice::Toggled(t),
             ModeChoice::Refocus(selection) => ModeChoice::Refocus(selection.try_map(&f)?),
+            ModeChoice::Relaid(r) => ModeChoice::Relaid(r),
+            ModeChoice::Rejoining(r) => ModeChoice::Rejoining(r),
         })
     }
 }
@@ -496,6 +506,52 @@ pub fn rejoining(unavailable: bool) -> Rejoining {
         Rejoining::SitsOut
     } else {
         Rejoining::Participates
+    }
+}
+
+/// [`relaid`]'s facts: whether the switched workspace is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelaidAsk {
+    pub shown: bool,
+}
+
+impl<W> ModeAsk<W> for RelaidAsk {
+    type Answer = Relaid;
+
+    fn answer(&self) -> Relaid { relaid(self.shown) }
+
+    fn question(&self) -> ModeQuestion<W> { ModeQuestion::Relaid(*self) }
+
+    fn choice(answer: &Relaid) -> ModeChoice<W> { ModeChoice::Relaid(*answer) }
+
+    fn of(&self, choice: ModeChoice<W>) -> Option<Relaid> {
+        match choice {
+            ModeChoice::Relaid(answer) => Some(answer),
+            _ => None,
+        }
+    }
+}
+
+/// [`rejoining`]'s facts: whether the rejoining window is temporarily unavailable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RejoiningAsk {
+    pub unavailable: bool,
+}
+
+impl<W> ModeAsk<W> for RejoiningAsk {
+    type Answer = Rejoining;
+
+    fn answer(&self) -> Rejoining { rejoining(self.unavailable) }
+
+    fn question(&self) -> ModeQuestion<W> { ModeQuestion::Rejoining(*self) }
+
+    fn choice(answer: &Rejoining) -> ModeChoice<W> { ModeChoice::Rejoining(*answer) }
+
+    fn of(&self, choice: ModeChoice<W>) -> Option<Rejoining> {
+        match choice {
+            ModeChoice::Rejoining(answer) => Some(answer),
+            _ => None,
+        }
     }
 }
 

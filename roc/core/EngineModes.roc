@@ -11,6 +11,8 @@ EngineModes := [].{
 		match question {
 			Switch(facts) => Switch(mode_switch(facts))
 			Resettle(q) => Resettle(resettle(q))
+			Relaid(shown) => if shown Relaid(Shown) else Relaid(Hidden)
+			Rejoining(unavailable) => if unavailable Rejoining(SitsOut) else Rejoining(Participates)
 			Orientation(parent) =>
 				match parent {
 					Stacked => Orientation(Restack)

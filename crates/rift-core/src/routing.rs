@@ -566,6 +566,11 @@ pub enum RouteQuestion {
     StripScroll {
         edge: Option<()>,
     },
+    Activate(crate::workspaces::Listing),
+    Initial {
+        facts: crate::workspaces::InitialFacts<()>,
+        defaults: crate::workspaces::Defaults,
+    },
 }
 
 /// A routing answer, as words.
@@ -599,6 +604,8 @@ pub enum RouteChoice {
     SavedFrame(SavedFrame<(), ()>),
     Rotated(Rotated<()>),
     StripScroll(StripScroll<()>),
+    Activate(crate::workspaces::Activate),
+    Initial(crate::workspaces::Initial<()>),
 }
 
 /// The answer to `question`, from the functions above (on words: `()` for every payload).
@@ -657,6 +664,10 @@ pub fn choose_route(question: RouteQuestion) -> RouteChoice {
         Q::SavedFrame { home, frame } => RouteChoice::SavedFrame(saved_frame(home, frame)),
         Q::Rotated { changed } => RouteChoice::Rotated(rotated((), changed)),
         Q::StripScroll { edge } => RouteChoice::StripScroll(strip_scroll(edge)),
+        Q::Activate(listing) => RouteChoice::Activate(listing.activate()),
+        Q::Initial { facts, defaults } => {
+            RouteChoice::Initial(crate::workspaces::initial(facts, defaults))
+        }
     }
 }
 
@@ -2084,6 +2095,91 @@ impl<E> RouteAsk for StripScrollAsk<E> {
             (StripScroll::Reset, _) => Ok(StripScroll::Reset),
             (StripScroll::AtEdge(()), Some(edge)) => Ok(StripScroll::AtEdge(edge)),
             (_, edge) => Err(Self(edge)),
+        }
+    }
+}
+
+/// Whether a Space may show a workspace: the comparison of its home with the Space is made
+/// before the Spaces are left behind.
+pub struct ActivateAsk<S> {
+    pub home: Option<S>,
+    pub space: S,
+}
+
+impl<S: PartialEq> ActivateAsk<S> {
+    fn listing(&self) -> crate::workspaces::Listing {
+        use crate::workspaces::Listing;
+        match &self.home {
+            None => Listing::Unlisted,
+            Some(home) if home == &self.space => Listing::Here,
+            Some(_) => Listing::Elsewhere,
+        }
+    }
+}
+
+impl<S: PartialEq> RouteAsk for ActivateAsk<S> {
+    type Answer = crate::workspaces::Activate;
+    type Word = crate::workspaces::Activate;
+
+    route_word!(Activate, crate::workspaces::Activate);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::Activate(self.listing()) }
+
+    fn word(&self) -> Self::Word { self.listing().activate() }
+
+    fn answer(self) -> Self::Answer { crate::workspaces::activate(self.home, self.space) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> { Ok(word) }
+}
+
+/// A Space's first showing: its first workspace is the facts' own.
+pub struct InitialAsk<K> {
+    pub facts: crate::workspaces::InitialFacts<K>,
+    pub defaults: crate::workspaces::Defaults,
+}
+
+impl<K> InitialAsk<K> {
+    fn facts_word(&self) -> crate::workspaces::InitialFacts<()> {
+        use crate::workspaces::InitialFacts;
+        match &self.facts {
+            InitialFacts::Shown => InitialFacts::Shown,
+            InitialFacts::Unshown { first, repair } => InitialFacts::Unshown {
+                first: first.as_ref().map(|_| ()),
+                repair: *repair,
+            },
+        }
+    }
+}
+
+impl<K> RouteAsk for InitialAsk<K> {
+    type Answer = crate::workspaces::Initial<K>;
+    type Word = crate::workspaces::Initial<()>;
+
+    route_word!(Initial, crate::workspaces::Initial<()>);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::Initial {
+            facts: self.facts_word(),
+            defaults: self.defaults,
+        }
+    }
+
+    fn word(&self) -> Self::Word { crate::workspaces::initial(self.facts_word(), self.defaults) }
+
+    fn answer(self) -> Self::Answer { crate::workspaces::initial(self.facts, self.defaults) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        use crate::workspaces::{Initial, InitialFacts};
+        match (word, self.facts) {
+            (Initial::AlreadyShown, _) => Ok(Initial::AlreadyShown),
+            (Initial::RepairGlobal, _) => Ok(Initial::RepairGlobal),
+            (Initial::CreateDefaults { count, selected }, _) => {
+                Ok(Initial::CreateDefaults { count, selected })
+            }
+            (Initial::ShowFirst(()), InitialFacts::Unshown { first: Some(first), .. }) => {
+                Ok(Initial::ShowFirst(first))
+            }
+            (_, facts) => Err(Self { facts, defaults: self.defaults }),
         }
     }
 }

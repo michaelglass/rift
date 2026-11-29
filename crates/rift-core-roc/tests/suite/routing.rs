@@ -125,7 +125,7 @@ impl Rng {
     }
 
     fn question(&mut self) -> Q {
-        match self.below(28) {
+        match self.below(30) {
             0 => Q::Forgets(KINDS[self.below(39) as usize]),
             1 => Q::Scroll(KINDS[self.below(39) as usize]),
             2 => {
@@ -279,6 +279,30 @@ impl Rng {
             27 => Q::StripScroll {
                 edge: self.coin().then_some(()),
             },
+            28 => Q::Activate(match self.below(3) {
+                0 => rift_core::workspaces::Listing::Unlisted,
+                1 => rift_core::workspaces::Listing::Here,
+                _ => rift_core::workspaces::Listing::Elsewhere,
+            }),
+            29 => Q::Initial {
+                facts: if self.below(4) == 0 {
+                    rift_core::workspaces::InitialFacts::Shown
+                } else {
+                    rift_core::workspaces::InitialFacts::Unshown {
+                        first: self.coin().then_some(()),
+                        repair: if self.coin() {
+                            rift_core::workspaces::GlobalRepair::Available
+                        } else {
+                            rift_core::workspaces::GlobalRepair::Unavailable
+                        },
+                    }
+                },
+                defaults: rift_core::workspaces::Defaults {
+                    count: self.below(14) as usize,
+                    default: self.below(14) as usize,
+                    max: 1 + self.below(10) as usize,
+                },
+            },
             _ => Q::Boundary {
                 run: self.coin().then(|| self.below(400) as f64 / 400.0),
                 excess: self.below(400) as f64 / 400.0,
@@ -321,6 +345,8 @@ fn the_roc_core_routes_the_engines_commands_as_the_rust_core_does() {
         "SavedFrame",
         "Rotated",
         "StripScroll",
+        "Activate",
+        "Initial",
         "Forgets",
         "Scroll",
         "ToggleFloat",

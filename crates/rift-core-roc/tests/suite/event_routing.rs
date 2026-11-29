@@ -32,7 +32,7 @@ impl Rng {
     fn below(&mut self, n: u64) -> u64 { self.next() % n }
 
     fn question(&mut self) -> Q {
-        match self.below(9) {
+        match self.below(11) {
             0 => Q::Added(if self.below(2) == 0 {
                 Home::Known(())
             } else {
@@ -96,6 +96,16 @@ impl Rng {
                     },
                 }
             }),
+            9 => Q::Observed(match self.below(3) {
+                0 => rift_core::event_routing::SourceRelation::Discovered,
+                1 => rift_core::event_routing::SourceRelation::Target,
+                _ => rift_core::event_routing::SourceRelation::Other,
+            }),
+            10 => Q::Reselect(match self.below(3) {
+                0 => rift_core::event_routing::Kept::Nothing,
+                1 => rift_core::event_routing::Kept::Held { window: (), layout: () },
+                _ => rift_core::event_routing::Kept::Gone,
+            }),
             8 => Q::Membership(if self.below(2) == 0 {
                 rift_core::event_routing::Assignment::Known { workspace: (), space: () }
             } else {
@@ -131,8 +141,9 @@ fn the_roc_core_routes_the_engines_events_as_the_rust_core_does() {
         seen.insert(format!("{rust:?}"));
     }
     // Added 2, Gate 2, Focused 4 + Tiled (select x report: 4), Resized 2, AppQuit 2, Mark 2,
-    // Settle 1 + Stayed (4 scrubs, preserve where it can vary: 6), RuleFocus 4, Membership 2.
-    assert!(seen.len() >= 30 || cases < 1000, "answers reached: {seen:?}");
+    // Settle 1 + Stayed (4 scrubs, preserve where it can vary: 6), RuleFocus 4, Membership 2,
+    // Observed 3, Reselect 2.
+    assert!(seen.len() >= 35 || cases < 1000, "answers reached: {seen:?}");
     eprintln!(
         "engine event: {cases} questions answered alike ({} answers)",
         seen.len()

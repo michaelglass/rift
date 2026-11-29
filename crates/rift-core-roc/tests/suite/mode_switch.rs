@@ -78,8 +78,12 @@ impl Rng {
     }
 
     fn question(&mut self) -> Q<u64> {
-        match self.below(5) {
+        match self.below(7) {
             0 | 1 => Q::Switch(self.switch()),
+            5 => Q::Relaid(rift_core::mode_switch::RelaidAsk { shown: self.below(2) == 0 }),
+            6 => Q::Rejoining(rift_core::mode_switch::RejoiningAsk {
+                unavailable: self.below(2) == 0,
+            }),
             2 => Q::Resettle(ResettleAsk {
                 default: if self.below(3) == 0 {
                     DefaultMode::Changed
