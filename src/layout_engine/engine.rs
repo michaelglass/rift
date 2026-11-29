@@ -72,7 +72,9 @@ fn apply_rule_workspace(
     decision: &mut Option<crate::model::app_rules::AppRuleDecision>,
 ) {
     match (rule_workspace, decision) {
-        (RuleWorkspace::DroppedByRestore, Some(decision)) => decision.workspace = None,
+        (RuleWorkspace::DroppedByRestore, Some(decision)) => {
+            *decision = decision.clone().without_workspace();
+        }
         (RuleWorkspace::DroppedByRestore, None) | (RuleWorkspace::Kept, _) => {}
     }
 }
@@ -4458,8 +4460,7 @@ impl LayoutEngine {
         // A persistence match is an explicit restoration of the user's previous
         // workspace. App rules still control admission and other effects, but
         // their default placement must not relocate the window during restore.
-        let names_workspace =
-            decision.as_ref().is_some_and(|decision| decision.workspace.is_some());
+        let names_workspace = decision.as_ref().is_some_and(|decision| decision.names_workspace());
         let plan = Self::placing(&rift_core::placement::AssignmentAsk {
             restored,
             reapply: reapply_workspace_rule,
@@ -4657,7 +4658,7 @@ impl LayoutEngine {
     pub fn app_rule_names_workspace(&self, context: crate::model::WindowRuleContext<'_>) -> bool {
         self.app_rules
             .evaluate(context)
-            .is_some_and(|decision| decision.workspace.is_some())
+            .is_some_and(|decision| decision.names_workspace())
     }
 
     pub(crate) fn transfer_workspace(
@@ -6851,16 +6852,20 @@ mod tests {
     /// A restore drops the rule's workspace; a kept plan or no rule leaves the decision.
     #[test]
     fn a_restore_drops_the_rules_workspace_from_the_decision() {
-        use crate::model::app_rules::AppRuleDecision;
         let named = || {
-            Some(AppRuleDecision {
-                workspace: Some(crate::common::config::WorkspaceSelector::Index(1)),
-                ..AppRuleDecision::default()
-            })
+            Some(crate::model::app_rules::parse_action(
+                None,
+                Some(crate::common::config::WorkspaceSelector::Index(1)),
+                false,
+                None,
+                None,
+                false,
+                false,
+            ))
         };
         let mut decision = named();
         apply_rule_workspace(RuleWorkspace::DroppedByRestore, &mut decision);
-        assert_eq!(decision.map(|decision| decision.workspace), Some(None));
+        assert_eq!(decision.map(|decision| decision.names_workspace()), Some(false));
         let mut decision = named();
         apply_rule_workspace(RuleWorkspace::Kept, &mut decision);
         assert_eq!(decision, named());

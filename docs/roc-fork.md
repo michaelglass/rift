@@ -1997,6 +1997,30 @@ reverse sweep's rerun is a core function the Roc core decides (policy (a)), or i
 or is owned by a named later slice (drag, the Geometry follow-up, config). The invariants that stay
 are on the invariants table, each with its reason or its follow-up.
 
+### Config slice (2026-11-29)
+
+The lead approved the shape: C1 typed settings at the boundary (Rust only), C2 rule selection
+decided in Roc, C3 settings interpretation, C4 applying a rule's outcome. LastSpace::Hold's input,
+`restore_native_layout`'s participation and `transfer_persistent_window_identity` go to a
+persistence slice after config. Rulings: the Rule/Action sum with every default named (no
+`Option`, no flag); the TOML schema unchanged; every warning stays a warning, each with a test; the
+resize step a named core constant (a setting would be a feature, an upstream suggestion); rule
+candidates cross as `Match::{Unmatched, Matched { specificity, on: Title | Other }}` in configuration
+order.
+
+**C1a (2026-11-29): an app rule's action, parsed once.** `rift_core::rules::Action` (see the
+commit for the sum); `AppRuleEngine` compiles each rule into it (`parse_action`). Its readers
+use `management_override`, `names_workspace`, `without_workspace`, `title_independent_fallback`.
+`warnings_stay_warnings` holds a case per validation warning: still warned, the rule kept or
+dropped as before. Plants 7/7 (two first survived: a rewritten test compared the parse with
+itself; now a literal).
+- **Finding:** the `manage = false` warning says the rule's workspace effect is ignored, but the
+  new-window placement question (`pointer_display_target`) reads it: a rule naming a workspace
+  keeps a new window off the pointer's display, managed or not. `Action::Unmanaged { workspace }`
+  keeps it, so behaviour is unchanged. Possibly an upstream note (the warning, or the behaviour).
+- **Upstream suggestion (the lead's ruling):** the resize step (±0.05, `ResizeWindowBy`
+  horizontal) as a setting; in the fork it becomes a named core constant (C3).
+
 ### Follow-ups (named, not scheduled)
 
 - **Checked 2026-11-29, not a bug: `is_window_in_active_workspace(space, wid)` is true for a
@@ -2034,7 +2058,7 @@ are on the invariants table, each with its reason or its follow-up.
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: the config slice's shape, for the lead before any code.
+- Next: config C1b (workspace layout rules and per-display overrides, typed), then C2.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

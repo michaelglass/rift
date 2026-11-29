@@ -18,19 +18,59 @@ pub struct WindowRuleContext<'a> {
     pub window_tags: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct AppRuleDecision {
-    pub manage: Option<bool>,
-    pub workspace: Option<WorkspaceSelector>,
-    pub floating: bool,
-    pub position: Option<AppRulePosition>,
-    pub size: Option<AppRuleSize>,
-    pub respect_min_size: bool,
-    pub focus: bool,
-}
+/// A matching rule's action, parsed once from its configuration (config slice C1).
+pub type AppRuleDecision =
+    rift_core::rules::Action<WorkspaceSelector, AppRulePosition, AppRuleSize>;
 
-impl AppRuleDecision {
-    pub(crate) fn management_override(&self) -> Option<bool> { self.manage }
+/// A rule's configured effects as its action: each optional field or flag a named choice. The
+/// file format is unchanged; what validation warns is ignored is left out here (a position on a
+/// tiled rule, an unmanaged rule's effects but its workspace), as it always was ignored.
+pub(crate) fn parse_action(
+    manage: Option<bool>,
+    workspace: Option<WorkspaceSelector>,
+    floating: bool,
+    position: Option<AppRulePosition>,
+    size: Option<AppRuleSize>,
+    respect_min_size: bool,
+    focus: bool,
+) -> AppRuleDecision {
+    use rift_core::rules::{
+        Action, Focus, Managed, Management, MinSize, Placement, Position, Size, WorkspaceTarget,
+    };
+    let workspace = match workspace {
+        Some(selector) => WorkspaceTarget::To(selector),
+        None => WorkspaceTarget::Stay,
+    };
+    let management = match manage {
+        Some(false) => return Action::Unmanaged { workspace },
+        Some(true) => Management::Forced,
+        None => Management::Heuristic,
+    };
+    let size = match size {
+        Some(size) => Size::To(size),
+        None => Size::Keep,
+    };
+    Action::Managed(Managed {
+        management,
+        workspace,
+        placement: if floating {
+            Placement::Floating {
+                position: match position {
+                    Some(position) => Position::At(position),
+                    None => Position::Keep,
+                },
+                size,
+            }
+        } else {
+            Placement::Tiled { size }
+        },
+        focus: if focus { Focus::Take } else { Focus::Leave },
+        min_size: if respect_min_size {
+            MinSize::Respect
+        } else {
+            MinSize::Ignore
+        },
+    })
 }
 
 /// Complete result of applying a managed app rule to workspace policy.
@@ -215,13 +255,13 @@ impl AppRuleEngine {
     ) -> Option<AppRuleDecision> {
         let read_tags = std::cell::LazyCell::new(|| context.window_tags.or_else(read_tags));
         self.matching_rule(context, || *read_tags).map(|rule| {
-            let mut decision = rule.action.clone();
+            let decision = rule.action.clone();
             // A title-independent fallback must not reassert initial placement.
             if title_change && !rule.matches_title() {
-                decision.workspace = None;
-                decision.focus = false;
+                decision.title_independent_fallback()
+            } else {
+                decision
             }
-            decision
         })
     }
 
@@ -308,7 +348,7 @@ impl CompiledRule {
             return None;
         }
         Some(Self {
-            action: AppRuleDecision {
+            action: parse_action(
                 manage,
                 workspace,
                 floating,
@@ -316,7 +356,7 @@ impl CompiledRule {
                 size,
                 respect_min_size,
                 focus,
-            },
+            ),
             app_id,
             app_name,
             title_regex,
@@ -357,6 +397,19 @@ fn nonempty(value: Option<String>) -> Option<String> { value.filter(|value| !val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The workspace a decision names.
+    fn workspace(decision: &AppRuleDecision) -> Option<WorkspaceSelector> {
+        use rift_core::rules::{Action, Managed, WorkspaceTarget};
+        match decision {
+            Action::Unmanaged { workspace } | Action::Managed(Managed { workspace, .. }) => {
+                match workspace {
+                    WorkspaceTarget::To(selector) => Some(selector.clone()),
+                    WorkspaceTarget::Stay => None,
+                }
+            }
+        }
+    }
 
     fn rule(app_id: &str, workspace: usize) -> AppWorkspaceRule {
         AppWorkspaceRule {
@@ -423,15 +476,19 @@ mod tests {
                 window_title: Some("Project 42"),
                 ..Default::default()
             }),
-            Some(AppRuleDecision {
-                manage: Some(true),
-                workspace: None,
-                floating: true,
-                position: Some(AppRulePosition { x: 0.4, y: 0.7 }),
-                size: Some(AppRuleSize { w: Some(640.0), h: Some(480.0) }),
-                respect_min_size: false,
-                focus: true,
-            })
+            Some(rift_core::rules::Action::Managed(rift_core::rules::Managed {
+                management: rift_core::rules::Management::Forced,
+                workspace: rift_core::rules::WorkspaceTarget::Stay,
+                placement: rift_core::rules::Placement::Floating {
+                    position: rift_core::rules::Position::At(AppRulePosition { x: 0.4, y: 0.7 }),
+                    size: rift_core::rules::Size::To(AppRuleSize {
+                        w: Some(640.0),
+                        h: Some(480.0)
+                    }),
+                },
+                focus: rift_core::rules::Focus::Take,
+                min_size: rift_core::rules::MinSize::Ignore,
+            }))
         );
     }
 
@@ -455,7 +512,7 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        assert_eq!(decision.workspace, Some(WorkspaceSelector::Index(2)));
+        assert_eq!(workspace(&decision), Some(WorkspaceSelector::Index(2)));
     }
 
     #[test]
@@ -492,7 +549,7 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        assert_eq!(fallback.workspace, None);
+        assert_eq!(workspace(&fallback), None);
 
         let title_match = engine
             .evaluate_for_title_change(WindowRuleContext {
@@ -501,7 +558,245 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        assert_eq!(title_match.workspace, Some(WorkspaceSelector::Index(2)));
-        assert_eq!(title_match.size, Some(AppRuleSize { w: Some(80.0), h: None }));
+        assert_eq!(workspace(&title_match), Some(WorkspaceSelector::Index(2)));
+        assert_eq!(
+            title_match,
+            rift_core::rules::Action::Managed(rift_core::rules::Managed {
+                management: rift_core::rules::Management::Heuristic,
+                workspace: rift_core::rules::WorkspaceTarget::To(WorkspaceSelector::Index(2)),
+                placement: rift_core::rules::Placement::Tiled {
+                    size: rift_core::rules::Size::To(AppRuleSize { w: Some(80.0), h: None }),
+                },
+                focus: rift_core::rules::Focus::Leave,
+                min_size: rift_core::rules::MinSize::Ignore,
+            })
+        );
+    }
+}
+
+/// Config slice C1 parses each rule into its action at the boundary; nothing gets stricter. For
+/// each of today's validation warnings, the configuration still loads with the warning, and the
+/// rule is kept (with the warned-of effect left out, as it always was ignored) or dropped exactly
+/// as before.
+#[cfg(test)]
+mod warnings_stay_warnings {
+    use rift_core::rules::{Action, Managed, Placement, Size, WorkspaceTarget};
+
+    use super::*;
+    use crate::common::config::VirtualWorkspaceSettings;
+
+    const APP: &str = "com.example.app";
+
+    fn base() -> AppWorkspaceRule {
+        AppWorkspaceRule {
+            app_id: Some(APP.into()),
+            ..Default::default()
+        }
+    }
+
+    fn warns(rule: &AppWorkspaceRule, needle: &str) {
+        let settings = VirtualWorkspaceSettings {
+            app_rules: vec![rule.clone()],
+            ..Default::default()
+        };
+        let issues = settings.validate();
+        assert!(
+            issues.iter().any(|issue| issue.contains(needle)),
+            "warns {needle:?}: {issues:?}"
+        );
+    }
+
+    fn evaluated(
+        rule: AppWorkspaceRule,
+        context: WindowRuleContext<'_>,
+    ) -> Option<AppRuleDecision> {
+        AppRuleEngine::new(&[rule]).evaluate(context)
+    }
+
+    fn app() -> WindowRuleContext<'static> {
+        WindowRuleContext {
+            app_bundle_id: Some(APP),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn each_warning_keeps_or_drops_its_rule_as_before() {
+        // Kept, effect as configured.
+        let far = AppWorkspaceRule {
+            workspace: Some(WorkspaceSelector::Index(99)),
+            ..base()
+        };
+        warns(&far, "references workspace 99");
+        assert!(evaluated(far, app()).is_some_and(|d| d.names_workspace()));
+
+        let odd = AppWorkspaceRule {
+            app_id: Some("nodots".into()),
+            ..Default::default()
+        };
+        warns(&odd, "suspicious app_id");
+        assert!(
+            evaluated(odd, WindowRuleContext {
+                app_bundle_id: Some("nodots"),
+                ..Default::default()
+            })
+            .is_some()
+        );
+
+        let wide = AppWorkspaceRule {
+            window_tags: Some(u64::MAX),
+            ..base()
+        };
+        warns(&wide, "window_tags must be between");
+        assert!(
+            evaluated(wide, WindowRuleContext {
+                window_tags: Some(u64::MAX),
+                ..app()
+            })
+            .is_some(),
+            "kept: it matches its own tags"
+        );
+
+        let nan = AppWorkspaceRule {
+            floating: true,
+            position: Some(AppRulePosition { x: f64::NAN, y: 2.0 }),
+            ..base()
+        };
+        warns(&nan, "position x and y must be finite");
+        assert!(matches!(
+            evaluated(nan, app()),
+            Some(Action::Managed(Managed {
+                placement: Placement::Floating { .. },
+                ..
+            }))
+        ));
+
+        let empty_size = AppWorkspaceRule {
+            size: Some(AppRuleSize { w: None, h: None }),
+            ..base()
+        };
+        warns(&empty_size, "size must specify at least one of w or h");
+        assert!(matches!(
+            evaluated(empty_size, app()),
+            Some(Action::Managed(Managed {
+                placement: Placement::Tiled {
+                    size: Size::To(AppRuleSize { w: None, h: None })
+                },
+                ..
+            }))
+        ));
+
+        let negative = AppWorkspaceRule {
+            size: Some(AppRuleSize { w: Some(-1.0), h: None }),
+            ..base()
+        };
+        warns(&negative, "size dimensions must be finite positive values");
+        assert!(evaluated(negative, app()).is_some());
+
+        // Kept, the warned-of effect left out (it was never applied).
+        let tiled_position = AppWorkspaceRule {
+            position: Some(AppRulePosition { x: 0.5, y: 0.5 }),
+            ..base()
+        };
+        warns(&tiled_position, "position only applies when floating = true");
+        assert!(matches!(
+            evaluated(tiled_position, app()),
+            Some(Action::Managed(Managed {
+                placement: Placement::Tiled { size: Size::Keep },
+                ..
+            }))
+        ));
+
+        let unmanaged = AppWorkspaceRule {
+            manage: Some(false),
+            workspace: Some(WorkspaceSelector::Index(1)),
+            floating: true,
+            focus: true,
+            ..base()
+        };
+        warns(&unmanaged, "sets manage = false");
+        assert_eq!(
+            evaluated(unmanaged, app()),
+            Some(Action::Unmanaged {
+                workspace: WorkspaceTarget::To(WorkspaceSelector::Index(1))
+            }),
+            "only the workspace is kept: the new-window placement question reads it"
+        );
+
+        // Kept, an empty matcher field counted as absent.
+        let empty_role = AppWorkspaceRule {
+            ax_role: Some(String::new()),
+            ..base()
+        };
+        warns(&empty_role, "has empty ax_role");
+        assert!(evaluated(empty_role, app()).is_some());
+
+        // A duplicate is kept and never wins (the earlier rule wins the tie).
+        let first = AppWorkspaceRule {
+            workspace: Some(WorkspaceSelector::Index(0)),
+            ..base()
+        };
+        let second = AppWorkspaceRule {
+            workspace: Some(WorkspaceSelector::Index(1)),
+            ..base()
+        };
+        let settings = VirtualWorkspaceSettings {
+            app_rules: vec![first.clone(), second.clone()],
+            ..Default::default()
+        };
+        assert!(settings.validate().iter().any(|issue| issue.contains("never applies")));
+        assert_eq!(
+            AppRuleEngine::new(&[first.clone(), second]).evaluate(app()),
+            AppRuleEngine::new(&[first]).evaluate(app())
+        );
+
+        // Dropped.
+        let no_matcher = AppWorkspaceRule {
+            floating: true,
+            ..Default::default()
+        };
+        warns(&no_matcher, "needs at least one matching condition");
+        assert!(evaluated(no_matcher, WindowRuleContext::default()).is_none());
+
+        let zero_tags = AppWorkspaceRule {
+            window_tags: Some(0),
+            ..Default::default()
+        };
+        warns(&zero_tags, "window_tags must be between");
+        assert!(
+            evaluated(zero_tags, WindowRuleContext {
+                window_tags: Some(0),
+                ..Default::default()
+            })
+            .is_none()
+        );
+
+        let bad_regex = AppWorkspaceRule {
+            title_regex: Some("(".into()),
+            ..base()
+        };
+        warns(&bad_regex, "invalid title_regex");
+        assert!(
+            evaluated(bad_regex, WindowRuleContext {
+                window_title: Some("("),
+                ..app()
+            })
+            .is_none()
+        );
+
+        let empty_regex = AppWorkspaceRule {
+            app_id: None,
+            title_regex: Some(String::new()),
+            ..Default::default()
+        };
+        warns(&empty_regex, "has empty title_regex");
+        assert!(
+            evaluated(empty_regex, WindowRuleContext {
+                window_title: Some("x"),
+                ..Default::default()
+            })
+            .is_none(),
+            "its only matcher empty: no matcher"
+        );
     }
 }

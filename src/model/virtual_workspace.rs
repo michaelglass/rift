@@ -2866,17 +2866,53 @@ impl WorkspaceStore {
             }));
         }
 
-        let (workspace, floating, position, size, respect_min_size, focus) =
-            rule_decision.map_or((None, false, None, None, false, false), |decision| {
-                (
-                    decision.workspace,
-                    decision.floating,
-                    decision.position,
-                    decision.size,
-                    decision.respect_min_size,
-                    decision.focus,
-                )
-            });
+        // The managed rule's effects, as the assignment below still reads them (config slice C4
+        // types the effects). An unmanaged rule is rejected above (its override is an ignoring
+        // rule, which the admission vetoes); it reaches here only if a Roc admission differs,
+        // reported, and then it takes no effects.
+        let (workspace, floating, position, size, respect_min_size, focus) = {
+            use rift_core::rules::{
+                Action, Focus, Managed, MinSize, Placement, Position, Size, WorkspaceTarget,
+            };
+            match rule_decision {
+                None | Some(Action::Unmanaged { .. }) => (None, false, None, None, false, false),
+                Some(Action::Managed(Managed {
+                    workspace,
+                    placement,
+                    focus,
+                    min_size,
+                    ..
+                })) => {
+                    let workspace = match workspace {
+                        WorkspaceTarget::To(selector) => Some(selector),
+                        WorkspaceTarget::Stay => None,
+                    };
+                    let size_of = |size: Size<_>| match size {
+                        Size::To(size) => Some(size),
+                        Size::Keep => None,
+                    };
+                    let (floating, position, size) = match placement {
+                        Placement::Tiled { size } => (false, None, size_of(size)),
+                        Placement::Floating { position, size } => (
+                            true,
+                            match position {
+                                Position::At(position) => Some(position),
+                                Position::Keep => None,
+                            },
+                            size_of(size),
+                        ),
+                    };
+                    (
+                        workspace,
+                        floating,
+                        position,
+                        size,
+                        min_size == MinSize::Respect,
+                        focus == Focus::Take,
+                    )
+                }
+            }
+        };
         let selected = workspace
             .as_ref()
             .and_then(|selector| {
