@@ -1435,12 +1435,43 @@ pub enum RuleFrame<P, R> {
     Keep,
 }
 
-/// The frame request: a floating placement if the rule makes one, else a tiled resize.
-pub fn rule_frame<P, R>(place: Option<P>, resize: Option<R>) -> RuleFrame<P, R> {
-    match (place, resize) {
-        (Some(place), _) => RuleFrame::Place(place),
-        (None, Some(resize)) => RuleFrame::Resize(resize),
-        (None, None) => RuleFrame::Keep,
+/// What a rule names for a frame request (`T`, the request the engine holds), or nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Named<T> {
+    Named(T),
+    Nothing,
+}
+
+impl<T> Named<T> {
+    pub fn word(&self) -> Named<()> {
+        match self {
+            Named::Named(_) => Named::Named(()),
+            Named::Nothing => Named::Nothing,
+        }
+    }
+}
+
+/// What a rule's frame request is decided from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameFacts<P, R> {
+    /// A floating rule: the placement it names (a position or a size), or nothing.
+    Floating(Named<P>),
+    /// A tiled rule: the resize its size names, and whether the window floats anyway (by itself).
+    Tiled { resize: Named<R>, floats: bool },
+}
+
+/// The frame request: a floating rule's placement, else a tiled resize of a window that stays
+/// tiled, else none.
+pub fn rule_frame<P, R>(facts: FrameFacts<P, R>) -> RuleFrame<P, R> {
+    match facts {
+        FrameFacts::Floating(Named::Named(place)) => RuleFrame::Place(place),
+        FrameFacts::Tiled {
+            resize: Named::Named(resize),
+            floats: false,
+        } => RuleFrame::Resize(resize),
+        FrameFacts::Floating(Named::Nothing)
+        | FrameFacts::Tiled { resize: Named::Nothing, .. }
+        | FrameFacts::Tiled { floats: true, .. } => RuleFrame::Keep,
     }
 }
 
@@ -1562,18 +1593,38 @@ pub struct AssignmentAsk {
     pub rule_names_workspace: bool,
 }
 
-/// [`rule_float`]'s facts.
+/// [`rule_float`]'s facts: whether the rule floats its window, whether the rule before it
+/// floated it, and whether it floats now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuleFloatAsk {
-    pub should_float: bool,
+    pub placement: crate::rules::RulePlacement,
+    pub earlier: crate::rules::EarlierRule,
     pub was_floating: bool,
 }
 
-/// [`rule_frame`]'s facts: the placement and the resize a rule makes (payloads the engine holds).
+impl RuleFloatAsk {
+    fn answer(&self) -> RuleFloat {
+        rule_float(
+            crate::rules::should_float(self.placement, self.earlier, self.was_floating),
+            self.was_floating,
+        )
+    }
+}
+
+/// [`rule_frame`]'s facts (the requests are payloads the engine holds).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct RuleFrameAsk<P, R> {
-    pub place: Option<P>,
-    pub resize: Option<R>,
+pub struct RuleFrameAsk<P, R>(pub FrameFacts<P, R>);
+
+impl<P, R> RuleFrameAsk<P, R> {
+    fn word(&self) -> FrameFacts<(), ()> {
+        match &self.0 {
+            FrameFacts::Floating(place) => FrameFacts::Floating(place.word()),
+            FrameFacts::Tiled { resize, floats } => FrameFacts::Tiled {
+                resize: resize.word(),
+                floats: *floats,
+            },
+        }
+    }
 }
 
 /// [`crate::floats::requested_frame`]'s facts.
@@ -1637,10 +1688,8 @@ pub fn choose_place<W: Copy + PartialEq, K: Copy>(
         PlaceQuestion::Assignment(a) => {
             PlaceChoice::Assignment(assignment(a.restored, a.reapply, a.rule_names_workspace))
         }
-        PlaceQuestion::RuleFloat(a) => {
-            PlaceChoice::RuleFloat(rule_float(a.should_float, a.was_floating))
-        }
-        PlaceQuestion::RuleFrame(a) => PlaceChoice::RuleFrame(rule_frame(a.place, a.resize)),
+        PlaceQuestion::RuleFloat(a) => PlaceChoice::RuleFloat(a.answer()),
+        PlaceQuestion::RuleFrame(a) => PlaceChoice::RuleFrame(rule_frame(a.0)),
         PlaceQuestion::Frame(a) => PlaceChoice::Frame(crate::floats::requested_frame(
             a.frame,
             a.screen,
@@ -1814,14 +1863,9 @@ plain_ask!(
     |a| assignment(a.restored, a.reapply, a.rule_names_workspace),
     |a| PlaceQuestion::Assignment(*a)
 );
-plain_ask!(
-    RuleFloatAsk,
-    [],
-    RuleFloat,
-    RuleFloat,
-    |a| rule_float(a.should_float, a.was_floating),
-    |a| PlaceQuestion::RuleFloat(*a)
-);
+plain_ask!(RuleFloatAsk, [], RuleFloat, RuleFloat, |a| a.answer(), |a| {
+    PlaceQuestion::RuleFloat(*a)
+});
 plain_ask!(
     FrameAsk,
     [],
@@ -1878,13 +1922,10 @@ impl<W, K, P: Copy + PartialEq + std::fmt::Debug, R: Copy + PartialEq + std::fmt
 {
     type Answer = RuleFrame<P, R>;
 
-    fn answer(&self) -> RuleFrame<P, R> { rule_frame(self.place, self.resize) }
+    fn answer(&self) -> RuleFrame<P, R> { rule_frame(self.0) }
 
     fn question(&self) -> PlaceQuestion<W, K> {
-        PlaceQuestion::RuleFrame(RuleFrameAsk {
-            place: self.place.map(|_| ()),
-            resize: self.resize.map(|_| ()),
-        })
+        PlaceQuestion::RuleFrame(RuleFrameAsk(self.word()))
     }
 
     fn choice(answer: &RuleFrame<P, R>) -> PlaceChoice<W, K> {
@@ -1897,8 +1938,16 @@ impl<W, K, P: Copy + PartialEq + std::fmt::Debug, R: Copy + PartialEq + std::fmt
 
     fn of(&self, choice: PlaceChoice<W, K>) -> Option<RuleFrame<P, R>> {
         match choice {
-            PlaceChoice::RuleFrame(RuleFrame::Place(())) => self.place.map(RuleFrame::Place),
-            PlaceChoice::RuleFrame(RuleFrame::Resize(())) => self.resize.map(RuleFrame::Resize),
+            PlaceChoice::RuleFrame(RuleFrame::Place(())) => match self.0 {
+                FrameFacts::Floating(Named::Named(place)) => Some(RuleFrame::Place(place)),
+                _ => None,
+            },
+            PlaceChoice::RuleFrame(RuleFrame::Resize(())) => match self.0 {
+                FrameFacts::Tiled {
+                    resize: Named::Named(resize), ..
+                } => Some(RuleFrame::Resize(resize)),
+                _ => None,
+            },
             PlaceChoice::RuleFrame(RuleFrame::Keep) => Some(RuleFrame::Keep),
             _ => None,
         }
@@ -2419,9 +2468,36 @@ mod tests {
         assert_eq!(rule_float(true, true), RuleFloat::Float);
         assert_eq!(rule_float(false, true), RuleFloat::Unfloat);
         assert_eq!(rule_float(false, false), RuleFloat::Keep);
-        assert_eq!(rule_frame(Some('p'), Some('r')), RuleFrame::Place('p'));
-        assert_eq!(rule_frame(None::<char>, Some('r')), RuleFrame::Resize('r'));
-        assert_eq!(rule_frame(None::<char>, None::<char>), RuleFrame::Keep);
+        assert_eq!(
+            rule_frame(FrameFacts::<char, char>::Floating(Named::Named('p'))),
+            RuleFrame::Place('p')
+        );
+        assert_eq!(
+            rule_frame(FrameFacts::<char, char>::Floating(Named::Nothing)),
+            RuleFrame::Keep
+        );
+        assert_eq!(
+            rule_frame(FrameFacts::<char, char>::Tiled {
+                resize: Named::Named('r'),
+                floats: false
+            }),
+            RuleFrame::Resize('r')
+        );
+        assert_eq!(
+            rule_frame(FrameFacts::<char, char>::Tiled {
+                resize: Named::Named('r'),
+                floats: true
+            }),
+            RuleFrame::Keep,
+            "it floats by itself"
+        );
+        assert_eq!(
+            rule_frame(FrameFacts::<char, char>::Tiled {
+                resize: Named::Nothing,
+                floats: false
+            }),
+            RuleFrame::Keep
+        );
     }
 
     /// Every drop kind reads only a choice of its own kind, and a plan accepting a drop the
@@ -2497,10 +2573,7 @@ mod tests {
             None,
             "a layout the facts do not hold"
         );
-        let frame = RuleFrameAsk {
-            place: Some('p'),
-            resize: None::<char>,
-        };
+        let frame = RuleFrameAsk(FrameFacts::<char, char>::Floating(Named::Named('p')));
         assert_eq!(
             PlaceAsk::<u32, u32>::of(&frame, C::RuleFrame(RuleFrame::Place(()))),
             Some(RuleFrame::Place('p'))

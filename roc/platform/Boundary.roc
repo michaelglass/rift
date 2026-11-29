@@ -1351,10 +1351,15 @@ Boundary := [].{
 
 	AnimatesWire := [On, Off, UnlessLowPower]
 
-	## One of the configuration's choices.
-	RulesQuestion := [Select(SelectRuleQuestion), Layout(LayoutRulesQuestion), Display(List(DisplayMatchWire)), Animate(AnimatedWire), Animates(AnimatesQuestion)]
+	TakesFocusWire := [Take, Leave]
 
-	RulesChoice := [Select(RuleSelectionWire), Layout(ModeWire), Display(DisplayRuleWire), Animate(AnimateWire), Animates(AnimatesWire)]
+	## A rule's focus, and whether the window moved workspace or its rule's floating changed.
+	FocusTransitionQuestion := { focus : TakesFocusWire, workspace_changed : Bool, floating_changed : Bool }
+
+	## One of the configuration's choices.
+	RulesQuestion := [Select(SelectRuleQuestion), Layout(LayoutRulesQuestion), Display(List(DisplayMatchWire)), Animate(AnimatedWire), Animates(AnimatesQuestion), Focus(FocusTransitionQuestion)]
+
+	RulesChoice := [Select(RuleSelectionWire), Layout(ModeWire), Display(DisplayRuleWire), Animate(AnimateWire), Animates(AnimatesWire), Focus(TakesFocusWire)]
 
 	RemovalAssignmentWire := [Known, Unknown]
 
@@ -1539,11 +1544,21 @@ Boundary := [].{
 
 	AssignmentWire := { rule_workspace : RuleWorkspaceWire, native : NativeLayoutWire }
 
-	RuleFloatQuestion := { should_float : Bool, was_floating : Bool }
+	RulePlacementWire := [Floating, Tiled]
+
+	EarlierRuleWire := [Floated, DidNotFloat]
+
+	## Whether the rule floats its window, whether the rule before it floated it, and whether it
+	## floats now.
+	RuleFloatQuestion := { placement : RulePlacementWire, earlier : EarlierRuleWire, was_floating : Bool }
 
 	RuleFloatWire := [Float, Unfloat, Keep]
 
-	RuleFrameQuestion := { has_place : Bool, has_resize : Bool }
+	## A tiled rule: whether its size names a resize, and whether the window floats anyway.
+	TiledFrameWire := { named : Bool, floats : Bool }
+
+	## A floating rule: whether it names a placement (a position or a size).
+	RuleFrameQuestion := [Floating(Bool), Tiled(TiledFrameWire)]
 
 	RuleFrameWire := [Place, Resize, Keep]
 

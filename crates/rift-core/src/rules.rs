@@ -397,17 +397,29 @@ pub enum EarlierRule {
     DidNotFloat,
 }
 
+/// Whether a rule floats its window or tiles it (its [`Placement`]'s kind, a word).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RulePlacement {
+    Floating,
+    Tiled,
+}
+
+impl<P, Z> Placement<P, Z> {
+    pub fn kind(&self) -> RulePlacement {
+        match self {
+            Placement::Floating { .. } => RulePlacement::Floating,
+            Placement::Tiled { .. } => RulePlacement::Tiled,
+        }
+    }
+}
+
 /// Whether a rule's window floats: the rule floats it, or it floated by itself (not because an
 /// earlier rule floated it).
-pub fn should_float<P, Z>(
-    placement: &Placement<P, Z>,
-    earlier: EarlierRule,
-    was_floating: bool,
-) -> bool {
+pub fn should_float(placement: RulePlacement, earlier: EarlierRule, was_floating: bool) -> bool {
     match (placement, earlier) {
-        (Placement::Floating { .. }, _) => true,
-        (Placement::Tiled { .. }, EarlierRule::DidNotFloat) => was_floating,
-        (Placement::Tiled { .. }, EarlierRule::Floated) => false,
+        (RulePlacement::Floating, _) => true,
+        (RulePlacement::Tiled, EarlierRule::DidNotFloat) => was_floating,
+        (RulePlacement::Tiled, EarlierRule::Floated) => false,
     }
 }
 
@@ -425,11 +437,12 @@ pub fn floating_request<P: Copy, Z: Copy>(
     }
 }
 
-/// A rule's tiled resize: a tiled rule's size, if the window stays tiled (a floating rule floats).
-pub fn tiled_request<P, Z: Copy>(placement: &Placement<P, Z>, floats: bool) -> Option<Z> {
-    match (placement, floats) {
-        (Placement::Tiled { size: Size::To(size) }, false) => Some(*size),
-        _ => None,
+/// A tiled rule's size request (whether it resizes is the frame decision's: the window may
+/// float anyway).
+pub fn tiled_size<P, Z: Copy>(placement: &Placement<P, Z>) -> Option<Z> {
+    match placement {
+        Placement::Tiled { size: Size::To(size) } => Some(*size),
+        Placement::Tiled { size: Size::Keep } | Placement::Floating { .. } => None,
     }
 }
 
@@ -462,6 +475,11 @@ pub enum RulesQuestion {
         animate: Animate,
         global: bool,
     },
+    Focus {
+        focus: Focus,
+        workspace_changed: bool,
+        floating_changed: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -471,6 +489,7 @@ pub enum RulesChoice {
     Display(DisplayRule),
     Animate(Animate),
     Animates(Animates),
+    Focus(Focus),
 }
 
 pub fn choose_rules(question: RulesQuestion) -> RulesChoice {
@@ -488,6 +507,11 @@ pub fn choose_rules(question: RulesQuestion) -> RulesChoice {
         RulesQuestion::Animates { animate, global } => {
             RulesChoice::Animates(animates_word(animate, global))
         }
+        RulesQuestion::Focus {
+            focus,
+            workspace_changed,
+            floating_changed,
+        } => RulesChoice::Focus(focus_on_transition(focus, workspace_changed, floating_changed)),
     }
 }
 
@@ -644,6 +668,39 @@ impl RulesAsk for AnimatesAsk {
     fn of(&self, choice: RulesChoice) -> Option<Self::Answer> {
         match choice {
             RulesChoice::Animates(word) => Some(word),
+            _ => None,
+        }
+    }
+}
+
+/// [`focus_on_transition`]'s facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FocusTransitionAsk {
+    pub focus: Focus,
+    pub workspace_changed: bool,
+    pub floating_changed: bool,
+}
+
+impl RulesAsk for FocusTransitionAsk {
+    type Answer = Focus;
+
+    fn answer(&self) -> Self::Answer {
+        focus_on_transition(self.focus, self.workspace_changed, self.floating_changed)
+    }
+
+    fn question(&self) -> RulesQuestion {
+        RulesQuestion::Focus {
+            focus: self.focus,
+            workspace_changed: self.workspace_changed,
+            floating_changed: self.floating_changed,
+        }
+    }
+
+    fn choice(answer: Self::Answer) -> RulesChoice { RulesChoice::Focus(answer) }
+
+    fn of(&self, choice: RulesChoice) -> Option<Self::Answer> {
+        match choice {
+            RulesChoice::Focus(focus) => Some(focus),
             _ => None,
         }
     }
@@ -827,36 +884,37 @@ mod tests {
         let floating = |position, size| Placement::<u8, u8>::Floating { position, size };
         let tiled = |size| Placement::<u8, u8>::Tiled { size };
         assert!(should_float(
-            &floating(Position::Keep, Size::Keep),
+            RulePlacement::Floating,
             EarlierRule::Floated,
             false
         ));
         assert!(
-            should_float(&tiled(Size::Keep), EarlierRule::DidNotFloat, true),
+            should_float(RulePlacement::Tiled, EarlierRule::DidNotFloat, true),
             "floated by itself"
         );
         assert!(
-            !should_float(&tiled(Size::Keep), EarlierRule::Floated, true),
+            !should_float(RulePlacement::Tiled, EarlierRule::Floated, true),
             "an earlier rule's float"
         );
         assert!(!should_float(
-            &tiled(Size::Keep),
+            RulePlacement::Tiled,
             EarlierRule::DidNotFloat,
             false
         ));
+        assert_eq!(
+            floating(Position::Keep, Size::Keep).kind(),
+            RulePlacement::Floating
+        );
+        assert_eq!(tiled(Size::Keep).kind(), RulePlacement::Tiled);
         assert_eq!(floating_request(&floating(Position::Keep, Size::Keep)), None);
         assert_eq!(
             floating_request(&floating(Position::At(1), Size::Keep)),
             Some((Position::At(1), Size::Keep))
         );
         assert_eq!(floating_request(&tiled(Size::To(2))), None);
-        assert_eq!(tiled_request(&tiled(Size::To(2)), false), Some(2));
-        assert_eq!(
-            tiled_request(&tiled(Size::To(2)), true),
-            None,
-            "it floats by itself"
-        );
-        assert_eq!(tiled_request(&tiled(Size::Keep), false), None);
+        assert_eq!(tiled_size(&tiled(Size::To(2))), Some(2));
+        assert_eq!(tiled_size(&tiled(Size::Keep)), None);
+        assert_eq!(tiled_size(&floating(Position::Keep, Size::To(2))), None);
         assert_eq!(focus_on_transition(Focus::Take, true, false), Focus::Take);
         assert_eq!(focus_on_transition(Focus::Take, false, true), Focus::Take);
         assert_eq!(focus_on_transition(Focus::Take, false, false), Focus::Leave);

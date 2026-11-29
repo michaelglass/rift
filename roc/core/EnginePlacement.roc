@@ -199,21 +199,33 @@ EnginePlacement := [].{
 				native = if q.reapply and q.rule_names_workspace and !q.restored Forgotten else Kept
 				Assignment({ rule_workspace, native })
 			}
-			RuleFloat(q) =>
-				if q.should_float {
+			RuleFloat(q) => {
+				# The rule floats it, or it floated by itself (not by the rule before).
+				should_float = match q.placement {
+					Floating => True
+					Tiled =>
+						match q.earlier {
+							DidNotFloat => q.was_floating
+							Floated => False
+						}
+				}
+				if should_float {
 					RuleFloat(Float)
 				} else if q.was_floating {
 					RuleFloat(Unfloat)
 				} else {
 					RuleFloat(Keep)
 				}
+			}
 			RuleFrame(q) =>
-				if q.has_place {
-					RuleFrame(Place)
-				} else if q.has_resize {
-					RuleFrame(Resize)
-				} else {
-					RuleFrame(Keep)
+				match q {
+					Floating(named) => if named RuleFrame(Place) else RuleFrame(Keep)
+					Tiled(t) =>
+						if t.named and !t.floats {
+							RuleFrame(Resize)
+						} else {
+							RuleFrame(Keep)
+						}
 				}
 			Frame(q) => Frame(requested_frame(q))
 		}

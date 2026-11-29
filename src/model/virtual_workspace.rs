@@ -2971,10 +2971,12 @@ impl WorkspaceStore {
             workspace_id,
             placement: managed.placement,
             min_size: managed.min_size,
-            focus: rift_core::rules::focus_on_transition(
-                managed.focus,
-                workspace_changed,
-                was_rule_floating != floating,
+            focus: crate::layout_engine::LayoutEngine::configuring(
+                &rift_core::rules::FocusTransitionAsk {
+                    focus: managed.focus,
+                    workspace_changed,
+                    floating_changed: was_rule_floating != floating,
+                },
             ),
             earlier: if was_rule_floating {
                 EarlierRule::Floated

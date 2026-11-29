@@ -257,13 +257,36 @@ fn the_roc_core_makes_the_remaining_placement_choices_as_the_rust_core_does() {
                 rule_names_workspace: coin(&mut rng),
             }),
             8 => Q::RuleFloat(RuleFloatAsk {
-                should_float: coin(&mut rng),
+                placement: if coin(&mut rng) {
+                    rift_core::rules::RulePlacement::Floating
+                } else {
+                    rift_core::rules::RulePlacement::Tiled
+                },
+                earlier: if coin(&mut rng) {
+                    rift_core::rules::EarlierRule::Floated
+                } else {
+                    rift_core::rules::EarlierRule::DidNotFloat
+                },
                 was_floating: coin(&mut rng),
             }),
-            9 => Q::RuleFrame(RuleFrameAsk {
-                place: rng.maybe(|_| ()),
-                resize: rng.maybe(|_| ()),
-            }),
+            9 => {
+                use rift_core::placement::{FrameFacts, Named};
+                let named = |rng: &mut Rng| {
+                    if coin(rng) {
+                        Named::Named(())
+                    } else {
+                        Named::Nothing
+                    }
+                };
+                Q::RuleFrame(RuleFrameAsk(if coin(&mut rng) {
+                    FrameFacts::Floating(named(&mut rng))
+                } else {
+                    FrameFacts::Tiled {
+                        resize: named(&mut rng),
+                        floats: coin(&mut rng),
+                    }
+                }))
+            }
             _ => {
                 let grid = |r: &mut Rng| Rect {
                     x: 100.0 * r.below(10) as f64,

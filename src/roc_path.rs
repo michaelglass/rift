@@ -1380,6 +1380,60 @@ mod tests {
         assert_eq!(family.divergences(), 3);
     }
 
+    /// A rule's frame and focus are the Roc core's: a Roc resize where Rust places a floating
+    /// rule names a request the facts do not hold, so the Rust answer stands, counted; a Roc focus
+    /// where Rust leaves it (no transition) is what happens, counted.
+    #[test]
+    fn a_rule_frame_word_is_the_roc_cores() {
+        use rift_core::placement::{FrameFacts, Named, PlaceAsk, RuleFrame, RuleFrameAsk};
+        use rift_core::rules::{Focus, FocusTransitionAsk, RulesAsk, RulesChoice};
+
+        use super::{Family, Report, decided_under};
+        let family = Family::new();
+        let frame = RuleFrameAsk(FrameFacts::<char, char>::Floating(Named::Named('p')));
+        let rust = PlaceAsk::<u32, u32>::answer(&frame);
+        assert_eq!(rust, RuleFrame::Place('p'));
+        let decided = decided_under(
+            Report::Counted,
+            &family,
+            "test",
+            &[],
+            &PlaceAsk::<u32, u32>::question(&frame),
+            rust,
+            &<RuleFrameAsk<char, char> as PlaceAsk<u32, u32>>::choice(&rust),
+            Ok(rift_core::placement::PlaceChoice::<u32, u32>::RuleFrame(
+                RuleFrame::Resize(()),
+            )),
+            |roc| PlaceAsk::<u32, u32>::of(&frame, roc),
+        );
+        assert_eq!(
+            decided,
+            RuleFrame::Place('p'),
+            "no resize to fill: the Rust answer"
+        );
+        assert_eq!(family.divergences(), 1);
+        let focus = FocusTransitionAsk {
+            focus: Focus::Take,
+            workspace_changed: false,
+            floating_changed: false,
+        };
+        let rust = focus.answer();
+        assert_eq!(rust, Focus::Leave);
+        let decided = decided_under(
+            Report::Counted,
+            &family,
+            "test",
+            &[],
+            &focus.question(),
+            rust,
+            &FocusTransitionAsk::choice(rust),
+            Ok(RulesChoice::Focus(Focus::Take)),
+            |roc| focus.of(roc),
+        );
+        assert_eq!(decided, Focus::Take, "Roc's focus acts");
+        assert_eq!(family.divergences(), 2);
+    }
+
     use rift_core::focus::plain::Desktop;
     use rift_core::lifecycle::WorkspaceMode;
     use rift_core::plain::Fact;

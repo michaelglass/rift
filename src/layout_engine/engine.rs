@@ -2400,19 +2400,35 @@ impl LayoutEngine {
         effects: AppRuleEffects,
         app_rule_outcome: &mut AppRuleOutcome,
     ) -> Option<(WindowId, VirtualWorkspaceId)> {
+        use rift_core::placement::{FrameFacts, Named, RuleFrameAsk};
         let float = rift_core::placement::RuleFloatAsk {
-            should_float: effects.should_float(was_floating),
+            placement: effects.placement.kind(),
+            earlier: effects.earlier,
             was_floating,
         };
-        match Self::placing(&float) {
+        let floated = Self::placing(&float);
+        match floated {
             RuleFloat::Float => self.floats.add_floating(window),
             RuleFloat::Unfloat => self.floats.remove_floating(window),
             RuleFloat::Keep => {}
         }
-        app_rule_outcome.frame = Self::placing(&rift_core::placement::RuleFrameAsk {
-            place: effects.floating_placement(window, space),
-            resize: effects.tiled_resize(window, space, was_floating),
-        });
+        fn named<T>(request: Option<T>) -> Named<T> {
+            match request {
+                Some(request) => Named::Named(request),
+                None => Named::Nothing,
+            }
+        }
+        let facts = match effects.placement.kind() {
+            rift_core::rules::RulePlacement::Floating => {
+                FrameFacts::Floating(named(effects.floating_placement(window, space)))
+            }
+            rift_core::rules::RulePlacement::Tiled => FrameFacts::Tiled {
+                resize: named(effects.tiled_resize(window, space)),
+                // The float decision's own answer: the window floats exactly when it floats it.
+                floats: floated == RuleFloat::Float,
+            },
+        };
+        app_rule_outcome.frame = Self::placing(&RuleFrameAsk(facts));
 
         match effects.focus {
             rift_core::rules::Focus::Take => Some((window, effects.workspace_id)),
@@ -6419,16 +6435,19 @@ mod tests {
         );
         assert_eq!(
             LayoutEngine::placing(&RuleFloatAsk {
-                should_float: false,
+                placement: rift_core::rules::RulePlacement::Tiled,
+                earlier: rift_core::rules::EarlierRule::Floated,
                 was_floating: true
             }),
             RuleFloat::Unfloat
         );
         assert_eq!(
-            LayoutEngine::placing(&RuleFrameAsk {
-                place: None::<char>,
-                resize: Some('r')
-            }),
+            LayoutEngine::placing(&RuleFrameAsk(
+                rift_core::placement::FrameFacts::<char, char>::Tiled {
+                    resize: rift_core::placement::Named::Named('r'),
+                    floats: false
+                }
+            )),
             rift_core::placement::RuleFrame::Resize('r')
         );
         let rect = |x, w| rift_core::plain::Rect { x, y: 0.0, w, h: 100.0 };

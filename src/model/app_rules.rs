@@ -90,10 +90,12 @@ pub struct AppRuleEffects {
 }
 
 impl AppRuleEffects {
+    /// Whether the rule's window floats (as the core's rule float decision reads its facts).
     pub(crate) fn should_float(self, was_floating: bool) -> bool {
-        rift_core::rules::should_float(&self.placement, self.earlier, was_floating)
+        rift_core::rules::should_float(self.placement.kind(), self.earlier, was_floating)
     }
 
+    /// A floating rule's placement request, if it names a position or a size.
     pub(crate) fn floating_placement(
         self,
         window: WindowId,
@@ -103,14 +105,10 @@ impl AppRuleEffects {
         Some(AppRulePlacement { window, space, position, size })
     }
 
-    pub(crate) fn tiled_resize(
-        self,
-        window: WindowId,
-        space: SpaceId,
-        was_floating: bool,
-    ) -> Option<AppRuleResize> {
-        let size =
-            rift_core::rules::tiled_request(&self.placement, self.should_float(was_floating))?;
+    /// A tiled rule's resize request, if it names a size (whether it applies is the frame
+    /// decision's).
+    pub(crate) fn tiled_resize(self, window: WindowId, space: SpaceId) -> Option<AppRuleResize> {
+        let size = rift_core::rules::tiled_size(&self.placement)?;
         Some(AppRuleResize {
             window,
             space,

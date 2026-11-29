@@ -3,7 +3,7 @@
 ## is the host's); a workspace's layout mode and display preference from the workspace layout
 ## rules; whether a layout animates.
 
-import pf.Boundary exposing [RulesQuestion, RulesChoice, SelectRuleQuestion, RuleSelectionWire, MatchedOnWire, ObservationWire, FallbackWire, LayoutRulesQuestion, ModeWire, DisplayMatchWire, DisplayRuleWire, AnimatedWire, AnimateWire, AnimatesQuestion, AnimatesWire]
+import pf.Boundary exposing [RulesQuestion, RulesChoice, SelectRuleQuestion, RuleSelectionWire, MatchedOnWire, ObservationWire, FallbackWire, LayoutRulesQuestion, ModeWire, DisplayMatchWire, DisplayRuleWire, AnimatedWire, AnimateWire, AnimatesQuestion, AnimatesWire, FocusTransitionQuestion, TakesFocusWire]
 
 EngineRules := [].{
 
@@ -15,6 +15,15 @@ EngineRules := [].{
 			Display(candidates) => Display(display(candidates))
 			Animate(animated) => Animate(animate(animated))
 			Animates(q) => Animates(animates(q))
+			Focus(q) => Focus(focus(q))
+		}
+
+	## A rule's focus only for a real transition (rediscovery reapplies the same rule).
+	focus : FocusTransitionQuestion -> TakesFocusWire
+	focus = |q|
+		match q.focus {
+			Take => if q.workspace_changed or q.floating_changed Take else Leave
+			Leave => Leave
 		}
 
 	## The last matching rule that sets a layout, else the default.

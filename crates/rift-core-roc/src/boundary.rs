@@ -6216,19 +6216,44 @@ pub(crate) fn engine_place_question(
         Q::RuleFloat(a) => union!(
             BoundaryPlaceQuestion,
             BoundaryPlaceQuestionPayload.rule_float(abi::BoundaryRuleFloatQuestion {
-                should_float: a.should_float,
+                placement: match a.placement {
+                    rift_core::rules::RulePlacement::Floating =>
+                        abi::BoundaryRulePlacementWire::Floating,
+                    rift_core::rules::RulePlacement::Tiled => abi::BoundaryRulePlacementWire::Tiled,
+                },
+                earlier: match a.earlier {
+                    rift_core::rules::EarlierRule::Floated => abi::BoundaryEarlierRuleWire::Floated,
+                    rift_core::rules::EarlierRule::DidNotFloat => {
+                        abi::BoundaryEarlierRuleWire::DidNotFloat
+                    }
+                },
                 was_floating: a.was_floating,
             }),
             Tag::RuleFloat
         ),
-        Q::RuleFrame(a) => union!(
-            BoundaryPlaceQuestion,
-            BoundaryPlaceQuestionPayload.rule_frame(abi::BoundaryRuleFrameQuestion {
-                has_place: a.place.is_some(),
-                has_resize: a.resize.is_some(),
-            }),
-            Tag::RuleFrame
-        ),
+        Q::RuleFrame(a) => {
+            use abi::BoundaryRuleFrameQuestionTag as K;
+            use rift_core::placement::{FrameFacts, Named};
+            let named = |named: Named<()>| matches!(named, Named::Named(()));
+            let facts = match a.0 {
+                FrameFacts::Floating(place) => union!(
+                    BoundaryRuleFrameQuestion,
+                    BoundaryRuleFrameQuestionPayload.floating(named(place)),
+                    K::Floating
+                ),
+                FrameFacts::Tiled { resize, floats } => union!(
+                    BoundaryRuleFrameQuestion,
+                    BoundaryRuleFrameQuestionPayload
+                        .tiled(abi::BoundaryTiledFrameWire { named: named(resize), floats }),
+                    K::Tiled
+                ),
+            };
+            union!(
+                BoundaryPlaceQuestion,
+                BoundaryPlaceQuestionPayload.rule_frame(facts),
+                Tag::RuleFrame
+            )
+        }
         Q::Frame(a) => {
             let sizing = match a.sizing {
                 Sizing::Keep => union!(
@@ -8749,6 +8774,22 @@ pub(crate) fn engine_rules_question(
             }),
             Tag::Animates
         ),
+        Q::Focus {
+            focus,
+            workspace_changed,
+            floating_changed,
+        } => union!(
+            BoundaryRulesQuestion,
+            BoundaryRulesQuestionPayload.focus(abi::BoundaryFocusTransitionQuestion {
+                focus: match focus {
+                    rift_core::rules::Focus::Take => abi::BoundaryTakesFocusWire::Take,
+                    rift_core::rules::Focus::Leave => abi::BoundaryTakesFocusWire::Leave,
+                },
+                workspace_changed,
+                floating_changed,
+            }),
+            Tag::Focus
+        ),
     }
 }
 
@@ -8829,6 +8870,10 @@ pub(crate) fn engine_rules_choice(
                 abi::BoundaryAnimatesWire::On => Animates::On,
                 abi::BoundaryAnimatesWire::Off => Animates::Off,
                 abi::BoundaryAnimatesWire::UnlessLowPower => Animates::UnlessLowPower,
+            }),
+            Tag::Focus => C::Focus(match *choice.borrow_payload_focus_unchecked() {
+                abi::BoundaryTakesFocusWire::Take => rift_core::rules::Focus::Take,
+                abi::BoundaryTakesFocusWire::Leave => rift_core::rules::Focus::Leave,
             }),
         }
     }

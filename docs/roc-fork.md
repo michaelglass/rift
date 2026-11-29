@@ -2077,6 +2077,19 @@ no rule); `rules::{should_float, floating_request, tiled_request, focus_on_trans
 `Home::rehomed` names the re-homing's placed-by. Plain reads: the rule context fallback, the
 persistence match. Plants 8/8 (two first survived, now pinned).
 
+**C4-2 (2026-11-29): a rule's float, frame and focus decided in Roc.** `RuleFloatAsk {
+placement: RulePlacement, earlier: EarlierRule, was_floating }` decides `should_float` inside;
+`RuleFrameAsk(FrameFacts::{Floating(Named<P>), Tiled { resize: Named<R>, floats }})`, `floats`
+from the float ask's own answer; `FocusTransitionAsk` on the rules wire. Differentials at 20,000;
+policy test `a_rule_frame_word_is_the_roc_cores`. Plants 6/6.
+
+**The config slice is done (2026-11-29).** C1 (app rules and workspace layout rules parsed once
+into named choices, the `display = []` fix), C2 (rule selection in Roc), C3 (settings
+interpretation in Roc, `SpaceLayout`, the gesture cache's facts), C4 (a rule's outcome from typed
+effects, decided in Roc). Left for the persistence slice: LastSpace::Hold's unresolved-saved-Space
+input, `restore_native_layout`'s participation and re-selection,
+`transfer_persistent_window_identity`.
+
 ### Follow-ups (named, not scheduled)
 
 - **Checked 2026-11-29, not a bug: `is_window_in_active_workspace(space, wid)` is true for a
@@ -2114,7 +2127,7 @@ persistence match. Plants 8/8 (two first survived, now pinned).
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: config C4-2 (the rule float, frame and focus decisions folded into Roc), then the persistence slice's shape.
+- Next: the persistence slice's shape, for the lead before any code.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use rift_core::mode_switch::Mode;
 use rift_core::rules::{
-    Animate, Animated, Animates, DisplayRule, Fallback, Layout, Match, MatchedOn, Names,
+    Animate, Animated, Animates, DisplayRule, Fallback, Focus, Layout, Match, MatchedOn, Names,
     Observation, RuleMatch, RulesChoice, RulesQuestion, Selection, choose_rules,
 };
 
@@ -34,8 +34,17 @@ impl Rng {
     fn mode(&mut self) -> Mode { MODES[self.below(6) as usize] }
 
     fn question(&mut self) -> RulesQuestion {
-        match self.below(5) {
+        match self.below(6) {
             0 => self.select(),
+            5 => RulesQuestion::Focus {
+                focus: if self.below(2) == 0 {
+                    Focus::Take
+                } else {
+                    Focus::Leave
+                },
+                workspace_changed: self.below(2) == 0,
+                floating_changed: self.below(2) == 0,
+            },
             1 => {
                 let len = self.below(6) as usize;
                 let candidates = (0..len)
@@ -130,9 +139,11 @@ fn the_roc_core_makes_the_rule_selection_as_the_rust_core_does() {
             RulesChoice::Animates(Animates::On) => "animates on",
             RulesChoice::Animates(Animates::Off) => "animates off",
             RulesChoice::Animates(Animates::UnlessLowPower) => "animates unless low power",
+            RulesChoice::Focus(Focus::Take) => "focus take",
+            RulesChoice::Focus(Focus::Leave) => "focus leave",
         });
     }
-    assert!(seen.len() == 11 || cases < 1000, "answers reached: {seen:?}");
+    assert!(seen.len() == 13 || cases < 1000, "answers reached: {seen:?}");
     eprintln!(
         "engine rules: {cases} questions answered alike ({} answers)",
         seen.len()
