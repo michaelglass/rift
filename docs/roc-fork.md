@@ -1982,6 +1982,21 @@ Space, a word map under `roc-core`, or an invariant with its reason, on the inva
 - `focus::raised_beneath_focus`.
 - Plants 10/10; the hidden resync first survived, now pinned by an engine test.
 
+**E1l-2 (2026-11-29): the residue's new decisions decided in Roc** (policy (a), fill by move).
+- ROUTES: `MovingAsk` (`AskedWire::{Index(Bool), Focus(Bool)}`), `BeneathAsk` (`focus::Beneath::
+  {LeaveOutFocus, All}`; `raised_beneath_focus` follows the word, one source).
+- EVENTS: `RecordingAsk` (`{ landed: Bool, source: EvictionSourceWire }`, answered as
+  `evictions::Recorded::{Record, Refused(..)}`).
+- Differentials agree at 20,000 (route 81 shapes, event 40 answers).
+- Policy test `an_e1l_word_is_the_roc_cores`: three differing words act, three unfillable leave the
+  Rust answer, all counted; the agreed fills pinned.
+- Plants 7/7 (the leave-out fill first survived: only the agreed path fills it).
+
+**E1 is done (2026-11-29).** Every E1-0 decision, every row of the audit's missed list and of the
+reverse sweep's rerun is a core function the Roc core decides (policy (a)), or is marked plumbing,
+or is owned by a named later slice (drag, the Geometry follow-up, config). The invariants that stay
+are on the invariants table, each with its reason or its follow-up.
+
 ### Follow-ups (named, not scheduled)
 
 - **Checked 2026-11-29, not a bug: `is_window_in_active_workspace(space, wid)` is true for a
@@ -2019,7 +2034,7 @@ Space, a word map under `roc-core`, or an invariant with its reason, on the inva
   checks), its column spans, frames, bounds and snaps are read by the ~21 camera events that carry
   `Spans`, and the Roc camera and its differential take `Spans` too. It is its own step.
 
-- Next: E1l-2, the residue's new decisions decided in Roc (moving, recording, raised_beneath_focus); then E1 done and the config slice's shape.
+- Next: the config slice's shape, for the lead before any code.
 
 **Pruning (the lead, 2026-11-26):** at a milestone, delete only what no future build reuses:
 stale `target/roc-build` keys (all but the current sources', which the build script's line

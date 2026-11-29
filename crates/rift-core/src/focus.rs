@@ -1313,7 +1313,27 @@ impl<W, S: Copy + PartialEq + std::fmt::Debug + 'static> FocusAsk<W, S> for Spac
 /// its focus, so it is not in the raise set (the raise manager puts a focused window last
 /// anyway; tiled windows do not overlap, so focus into a tiled layout raises them all).
 pub fn raised_beneath_focus<W: PartialEq>(floating: Vec<W>, focus: Option<&W>) -> Vec<W> {
-    floating.into_iter().filter(|window| Some(window) != focus).collect()
+    match (beneath(focus.map(|_| ())), focus) {
+        (Beneath::LeaveOutFocus, Some(focus)) => {
+            floating.into_iter().filter(|window| window != focus).collect()
+        }
+        (Beneath::LeaveOutFocus, None) | (Beneath::All, _) => floating,
+    }
+}
+
+/// Which floating windows are raised beneath the focus: all but the focused one, which its focus
+/// raises; all of them when nothing is focused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Beneath {
+    LeaveOutFocus,
+    All,
+}
+
+pub fn beneath(focus: Option<()>) -> Beneath {
+    match focus {
+        Some(()) => Beneath::LeaveOutFocus,
+        None => Beneath::All,
+    }
 }
 
 #[cfg(test)]

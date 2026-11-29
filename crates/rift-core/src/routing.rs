@@ -571,6 +571,10 @@ pub enum RouteQuestion {
         facts: crate::workspaces::InitialFacts<()>,
         defaults: crate::workspaces::Defaults,
     },
+    Moving(Asked<()>),
+    Beneath {
+        focus: Option<()>,
+    },
 }
 
 /// A routing answer, as words.
@@ -606,6 +610,8 @@ pub enum RouteChoice {
     StripScroll(StripScroll<()>),
     Activate(crate::workspaces::Activate),
     Initial(crate::workspaces::Initial<()>),
+    Moving(Moving<()>),
+    Beneath(crate::focus::Beneath),
 }
 
 /// The answer to `question`, from the functions above (on words: `()` for every payload).
@@ -668,6 +674,8 @@ pub fn choose_route(question: RouteQuestion) -> RouteChoice {
         Q::Initial { facts, defaults } => {
             RouteChoice::Initial(crate::workspaces::initial(facts, defaults))
         }
+        Q::Moving(asked) => RouteChoice::Moving(moving(asked)),
+        Q::Beneath { focus } => RouteChoice::Beneath(crate::focus::beneath(focus)),
     }
 }
 
@@ -2206,6 +2214,81 @@ pub fn moving<W>(asked: Asked<W>) -> Moving<W> {
         Asked::Index(Some(window)) | Asked::Focus(Some(window)) => Moving::Window(window),
         Asked::Index(None) => Moving::IndexUnresolved,
         Asked::Focus(None) => Moving::NothingFocused,
+    }
+}
+
+impl<W> Asked<W> {
+    fn word(&self) -> Asked<()> {
+        match self {
+            Asked::Index(window) => Asked::Index(window.as_ref().map(|_| ())),
+            Asked::Focus(window) => Asked::Focus(window.as_ref().map(|_| ())),
+        }
+    }
+}
+
+/// The window a move to a workspace moves: the window is the facts' own.
+pub struct MovingAsk<W>(pub Asked<W>);
+
+impl<W> RouteAsk for MovingAsk<W> {
+    type Answer = Moving<W>;
+    type Word = Moving<()>;
+
+    route_word!(Moving, Moving<()>);
+
+    fn question(&self) -> RouteQuestion { RouteQuestion::Moving(self.0.word()) }
+
+    fn word(&self) -> Self::Word { moving(self.0.word()) }
+
+    fn answer(self) -> Self::Answer { moving(self.0) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        match (word, self.0) {
+            (Moving::IndexUnresolved, _) => Ok(Moving::IndexUnresolved),
+            (Moving::NothingFocused, _) => Ok(Moving::NothingFocused),
+            (Moving::Window(()), Asked::Index(Some(window)) | Asked::Focus(Some(window))) => {
+                Ok(Moving::Window(window))
+            }
+            (_, asked) => Err(Self(asked)),
+        }
+    }
+}
+
+/// The floating windows raised beneath the focus: the windows and the focus are the facts' own.
+pub struct BeneathAsk<W> {
+    pub floating: Vec<W>,
+    pub focus: Option<W>,
+}
+
+impl<W: PartialEq> RouteAsk for BeneathAsk<W> {
+    type Answer = Vec<W>;
+    type Word = crate::focus::Beneath;
+
+    route_word!(Beneath, crate::focus::Beneath);
+
+    fn question(&self) -> RouteQuestion {
+        RouteQuestion::Beneath {
+            focus: self.focus.as_ref().map(|_| ()),
+        }
+    }
+
+    fn word(&self) -> Self::Word { crate::focus::beneath(self.focus.as_ref().map(|_| ())) }
+
+    fn answer(self) -> Self::Answer {
+        crate::focus::raised_beneath_focus(self.floating, self.focus.as_ref())
+    }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        use crate::focus::Beneath;
+        match (word, self.focus) {
+            (Beneath::All, _) => Ok(self.floating),
+            (Beneath::LeaveOutFocus, Some(focus)) => {
+                Ok(self.floating.into_iter().filter(|window| window != &focus).collect())
+            }
+            (Beneath::LeaveOutFocus, None) => Err(Self {
+                floating: self.floating,
+                focus: None,
+            }),
+        }
     }
 }
 

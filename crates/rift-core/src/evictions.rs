@@ -130,7 +130,7 @@ where
 }
 
 /// Where an evicted window's old workspace was listed, as the engine finds it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source<D> {
     /// Listed on no Space.
     Unlisted,
@@ -140,14 +140,14 @@ pub enum Source<D> {
 }
 
 /// The workspace a departure gave the window, and the display it shows on (if known).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Landed<Ws, D> {
     pub workspace: Ws,
     pub display: Option<D>,
 }
 
 /// Whether a display departure's move of a window is recorded.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recording<D, Ws> {
     Record {
         from: D,
@@ -165,6 +165,34 @@ pub enum RecordingRefusal {
     SourceUnlisted,
     /// Its old workspace's Space shows no display rift knows: nothing to return to.
     SourceDisplayUnknown,
+}
+
+/// A recording's answer as a word: the facts' displays, position and landing left behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recorded {
+    Record,
+    Refused(RecordingRefusal),
+}
+
+impl<D, Ws> Recording<D, Ws> {
+    pub fn word(&self) -> Recorded {
+        match self {
+            Recording::Record { .. } => Recorded::Record,
+            Recording::Refused(why) => Recorded::Refused(*why),
+        }
+    }
+}
+
+impl<D> Source<D> {
+    pub fn word(&self) -> Source<()> {
+        match self {
+            Source::Unlisted => Source::Unlisted,
+            Source::Listed { ordinal, display } => Source::Listed {
+                ordinal: *ordinal,
+                display: display.as_ref().map(|_| ()),
+            },
+        }
+    }
 }
 
 pub fn recording<D, Ws>(landed: Option<Landed<Ws, D>>, source: Source<D>) -> Recording<D, Ws> {

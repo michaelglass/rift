@@ -1898,7 +1898,7 @@ impl LayoutEngine {
                 display: self.display_uuid_for_space(space).map(str::to_owned),
             },
         };
-        match rift_core::evictions::recording(landed, source) {
+        match Self::eventing(rift_core::event_routing::RecordingAsk { landed, source }) {
             Recording::Refused(why) => debug!(?wid, ?why, "eviction not recorded"),
             Recording::Record { from, ordinal, landed } => {
                 self.evicted.step(EvictionEvent::Evicted {
@@ -3131,13 +3131,13 @@ impl LayoutEngine {
                     }
                     FocusFloating::ToFloating(at) => {
                         let selection = self.floats.last_focus();
-                        let windows = rift_core::focus::raised_beneath_focus(
-                            self.active_floating_windows_in_workspace(
+                        let windows = Self::routing(rift_core::routing::BeneathAsk {
+                            floating: self.active_floating_windows_in_workspace(
                                 window_store.read(),
                                 at.space,
                             ),
-                            selection.as_ref(),
-                        );
+                            focus: selection,
+                        });
                         (at, windows, selection)
                     }
                 };
@@ -4154,7 +4154,7 @@ impl LayoutEngine {
                     ),
                     None => Asked::Focus(self.floats.focused()),
                 };
-                let window = match rift_core::routing::moving(asked) {
+                let window = match Self::routing(rift_core::routing::MovingAsk(asked)) {
                     Moving::Window(window) => Some(window),
                     Moving::IndexUnresolved | Moving::NothingFocused => None,
                 };

@@ -125,7 +125,7 @@ impl Rng {
     }
 
     fn question(&mut self) -> Q {
-        match self.below(30) {
+        match self.below(32) {
             0 => Q::Forgets(KINDS[self.below(39) as usize]),
             1 => Q::Scroll(KINDS[self.below(39) as usize]),
             2 => {
@@ -284,6 +284,14 @@ impl Rng {
                 1 => rift_core::workspaces::Listing::Here,
                 _ => rift_core::workspaces::Listing::Elsewhere,
             }),
+            30 => Q::Moving(if self.coin() {
+                rift_core::routing::Asked::Index(self.coin().then_some(()))
+            } else {
+                rift_core::routing::Asked::Focus(self.coin().then_some(()))
+            }),
+            31 => Q::Beneath {
+                focus: self.coin().then_some(()),
+            },
             29 => Q::Initial {
                 facts: if self.below(4) == 0 {
                     rift_core::workspaces::InitialFacts::Shown
@@ -347,6 +355,8 @@ fn the_roc_core_routes_the_engines_commands_as_the_rust_core_does() {
         "StripScroll",
         "Activate",
         "Initial",
+        "Moving",
+        "Beneath",
         "Forgets",
         "Scroll",
         "ToggleFloat",

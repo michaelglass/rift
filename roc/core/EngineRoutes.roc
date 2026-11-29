@@ -173,6 +173,12 @@ EngineRoutes := [].{
 							}
 						}
 				}
+			Moving(asked) =>
+				match asked {
+					Index(found) => if found Moving(Window) else Moving(IndexUnresolved)
+					Focus(found) => if found Moving(Window) else Moving(NothingFocused)
+				}
+			Beneath(focused) => if focused Beneath(LeaveOutFocus) else Beneath(All)
 			Moved(q) =>
 				match q.follow {
 					Follow => Moved(Followed({ across: q.across, placeable: q.placeable }))

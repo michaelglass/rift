@@ -1133,6 +1133,140 @@ mod tests {
         assert_eq!(family.divergences(), 7);
     }
 
+    /// E1l's words are the Roc core's too: no window where Rust moves the focused one, every
+    /// floating window raised where Rust leaves the focus out, and a refused recording where Rust
+    /// records are what happen, counted; a word naming a payload the facts lack (a window when
+    /// nothing is focused, a focus to leave out when there is none, a record with no landing) leaves
+    /// the Rust answer, counted.
+    #[test]
+    fn an_e1l_word_is_the_roc_cores() {
+        use rift_core::event_routing::{EventRouteChoice, RecordingAsk};
+        use rift_core::evictions::{Landed, Recorded, Recording, RecordingRefusal, Source};
+        use rift_core::focus::Beneath;
+        use rift_core::routing::{Asked, BeneathAsk, Moving, MovingAsk, RouteChoice};
+
+        use super::{Family, Report, filled_under};
+        let family = Family::new();
+        let landed = || {
+            Some(Landed {
+                workspace: 9u8,
+                display: Some('R'),
+            })
+        };
+        let known = || Source::Listed { ordinal: 2, display: Some('L') };
+        // Acts.
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                MovingAsk(Asked::Focus(Some(4u32))),
+                RouteChoice::Moving(Moving::NothingFocused)
+            ),
+            Moving::NothingFocused
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                BeneathAsk {
+                    floating: vec![1u32, 2, 3],
+                    focus: Some(2)
+                },
+                RouteChoice::Beneath(Beneath::All)
+            ),
+            vec![1, 2, 3]
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                RecordingAsk {
+                    landed: landed(),
+                    source: known()
+                },
+                EventRouteChoice::Recording(Recorded::Refused(RecordingRefusal::SourceUnlisted))
+            ),
+            Recording::Refused(RecordingRefusal::SourceUnlisted)
+        );
+        assert_eq!(family.divergences(), 3);
+        // Unfillable: the Rust answer stands.
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                MovingAsk(Asked::Focus(None::<u32>)),
+                RouteChoice::Moving(Moving::Window(()))
+            ),
+            Moving::NothingFocused
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                BeneathAsk {
+                    floating: vec![1u32, 2],
+                    focus: None
+                },
+                RouteChoice::Beneath(Beneath::LeaveOutFocus)
+            ),
+            vec![1, 2]
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                RecordingAsk {
+                    landed: None::<Landed<u8, char>>,
+                    source: known()
+                },
+                EventRouteChoice::Recording(Recorded::Record)
+            ),
+            Recording::Refused(RecordingRefusal::Unassigned)
+        );
+        assert_eq!(family.divergences(), 6);
+        // The same word: the facts' own, nothing counted.
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                BeneathAsk {
+                    floating: vec![1u32, 2, 3],
+                    focus: Some(2)
+                },
+                RouteChoice::Beneath(Beneath::LeaveOutFocus)
+            ),
+            vec![1, 3]
+        );
+        assert_eq!(
+            filled_under(
+                Report::Counted,
+                &family,
+                "test",
+                RecordingAsk {
+                    landed: landed(),
+                    source: known()
+                },
+                EventRouteChoice::Recording(Recorded::Record)
+            ),
+            Recording::Record {
+                from: 'L',
+                ordinal: 2,
+                landed: Landed {
+                    workspace: 9,
+                    display: Some('R')
+                }
+            }
+        );
+        assert_eq!(family.divergences(), 6);
+    }
+
     use rift_core::focus::plain::Desktop;
     use rift_core::lifecycle::WorkspaceMode;
     use rift_core::plain::Fact;

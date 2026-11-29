@@ -78,6 +78,15 @@ EngineEvents := [].{
 					Held => Reselect(Select)
 					_ => Reselect(Nothing)
 				}
+			Recording(q) =>
+				if q.landed {
+					match q.source {
+						Unlisted => Recording(Refused(SourceUnlisted))
+						Listed(known) => if known Recording(Record) else Recording(Refused(SourceDisplayUnknown))
+					}
+				} else {
+					Recording(Refused(Unassigned))
+				}
 			RuleFocus(q) =>
 				match q.focus {
 					Requested(Another) => RuleFocus(Defer)

@@ -453,6 +453,10 @@ pub enum EventRouteQuestion {
     Membership(Assignment<(), ()>),
     Observed(SourceRelation),
     Reselect(Kept<(), ()>),
+    Recording {
+        landed: bool,
+        source: crate::evictions::Source<()>,
+    },
 }
 
 /// An event routing answer, as words.
@@ -469,6 +473,7 @@ pub enum EventRouteChoice {
     Membership(MembershipRemoval<(), ()>),
     Observed(ObservedSource<()>),
     Reselect(Reselect<(), ()>),
+    Recording(crate::evictions::Recorded),
 }
 
 /// The answer to `question`, from the functions above.
@@ -494,6 +499,9 @@ pub fn choose_event(question: EventRouteQuestion) -> EventRouteChoice {
             EventRouteChoice::Observed(relation_word(relation))
         }
         EventRouteQuestion::Reselect(kept) => EventRouteChoice::Reselect(reselect(kept)),
+        EventRouteQuestion::Recording { landed, source } => {
+            EventRouteChoice::Recording(recorded_word(landed, source))
+        }
     }
 }
 
@@ -839,6 +847,58 @@ impl<W, L> crate::routing::RouteAsk for ReselectAsk<W, L> {
                 Ok(Reselect::Select { window, layout })
             }
             (_, kept) => Err(Self(kept)),
+        }
+    }
+}
+
+/// [`crate::evictions::recording`] on words: whether the window landed, and its source.
+pub fn recorded_word(
+    landed: bool,
+    source: crate::evictions::Source<()>,
+) -> crate::evictions::Recorded {
+    use crate::evictions::{Landed, recording};
+    recording(
+        landed.then_some(Landed {
+            workspace: (),
+            display: None::<()>,
+        }),
+        source,
+    )
+    .word()
+}
+
+/// Whether a display departure's move of a window is recorded: the displays, position and
+/// landing are the facts' own.
+pub struct RecordingAsk<D, Ws> {
+    pub landed: Option<crate::evictions::Landed<Ws, D>>,
+    pub source: crate::evictions::Source<D>,
+}
+
+impl<D, Ws> crate::routing::RouteAsk for RecordingAsk<D, Ws> {
+    type Answer = crate::evictions::Recording<D, Ws>;
+    type Word = crate::evictions::Recorded;
+
+    event_word!(Recording, crate::evictions::Recorded);
+
+    fn question(&self) -> EventRouteQuestion {
+        EventRouteQuestion::Recording {
+            landed: self.landed.is_some(),
+            source: self.source.word(),
+        }
+    }
+
+    fn word(&self) -> Self::Word { recorded_word(self.landed.is_some(), self.source.word()) }
+
+    fn answer(self) -> Self::Answer { crate::evictions::recording(self.landed, self.source) }
+
+    fn fill(self, word: Self::Word) -> Result<Self::Answer, Self> {
+        use crate::evictions::{Recorded, Recording, Source};
+        match (word, self.landed, self.source) {
+            (Recorded::Refused(why), ..) => Ok(Recording::Refused(why)),
+            (Recorded::Record, Some(landed), Source::Listed { ordinal, display: Some(from) }) => {
+                Ok(Recording::Record { from, ordinal, landed })
+            }
+            (_, landed, source) => Err(Self { landed, source }),
         }
     }
 }

@@ -5295,6 +5295,32 @@ pub(crate) fn engine_route_question(
                 Tag::Initial
             )
         }
+        Q::Moving(asked) => {
+            use abi::BoundaryAskedWireTag as K;
+            use rift_core::routing::Asked;
+            let asked = match asked {
+                Asked::Index(window) => union!(
+                    BoundaryAskedWire,
+                    BoundaryAskedWirePayload.index(window.is_some()),
+                    K::Index
+                ),
+                Asked::Focus(window) => union!(
+                    BoundaryAskedWire,
+                    BoundaryAskedWirePayload.focus(window.is_some()),
+                    K::Focus
+                ),
+            };
+            union!(
+                BoundaryRouteQuestion,
+                BoundaryRouteQuestionPayload.moving(asked),
+                Tag::Moving
+            )
+        }
+        Q::Beneath { focus } => union!(
+            BoundaryRouteQuestion,
+            BoundaryRouteQuestionPayload.beneath(focus.is_some()),
+            Tag::Beneath
+        ),
     }
 }
 
@@ -5670,6 +5696,21 @@ pub(crate) fn engine_route_choice(
                     }
                 })
             }
+            Tag::Moving => {
+                use rift_core::routing::Moving;
+                C::Moving(match *choice.borrow_payload_moving_unchecked() {
+                    abi::BoundaryMovingWire::Window => Moving::Window(()),
+                    abi::BoundaryMovingWire::IndexUnresolved => Moving::IndexUnresolved,
+                    abi::BoundaryMovingWire::NothingFocused => Moving::NothingFocused,
+                })
+            }
+            Tag::Beneath => {
+                use rift_core::focus::Beneath;
+                C::Beneath(match *choice.borrow_payload_beneath_unchecked() {
+                    abi::BoundaryBeneathWire::LeaveOutFocus => Beneath::LeaveOutFocus,
+                    abi::BoundaryBeneathWire::All => Beneath::All,
+                })
+            }
         }
     }
 }
@@ -5890,6 +5931,28 @@ pub(crate) fn engine_event_question(
                 Tag::Reselect
             )
         }
+        Q::Recording { landed, source } => {
+            use abi::BoundaryEvictionSourceWireTag as K;
+            use rift_core::evictions::Source;
+            let source = match source {
+                Source::Unlisted => union!(
+                    BoundaryEvictionSourceWire,
+                    BoundaryEvictionSourceWirePayload.unlisted,
+                    K::Unlisted
+                ),
+                Source::Listed { display, .. } => union!(
+                    BoundaryEvictionSourceWire,
+                    BoundaryEvictionSourceWirePayload.listed(display.is_some()),
+                    K::Listed
+                ),
+            };
+            union!(
+                BoundaryEventRouteQuestion,
+                BoundaryEventRouteQuestionPayload
+                    .recording(abi::BoundaryRecordingQuestion { landed, source }),
+                Tag::Recording
+            )
+        }
     }
 }
 
@@ -6005,6 +6068,26 @@ pub(crate) fn engine_event_choice(
                         Reselect::Select { window: (), layout: () }
                     }
                     abi::BoundaryReselectWire::Nothing => Reselect::Nothing,
+                })
+            }
+            Tag::Recording => {
+                use rift_core::evictions::{Recorded, RecordingRefusal};
+                let w = *choice.borrow_payload_recording_unchecked();
+                C::Recording(match w.tag {
+                    abi::BoundaryEvictionRecordedWireTag::Record => Recorded::Record,
+                    abi::BoundaryEvictionRecordedWireTag::Refused => {
+                        Recorded::Refused(match *w.borrow_payload_refused_unchecked() {
+                            abi::BoundaryRecordingRefusalWire::Unassigned => {
+                                RecordingRefusal::Unassigned
+                            }
+                            abi::BoundaryRecordingRefusalWire::SourceUnlisted => {
+                                RecordingRefusal::SourceUnlisted
+                            }
+                            abi::BoundaryRecordingRefusalWire::SourceDisplayUnknown => {
+                                RecordingRefusal::SourceDisplayUnknown
+                            }
+                        })
+                    }
                 })
             }
         }

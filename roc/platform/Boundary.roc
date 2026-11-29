@@ -1286,12 +1286,30 @@ Boundary := [].{
 
 	RejoiningWire := [Participates, SitsOut]
 
+	## Which window a move asks for: an index (whether it named a window), else the focus (whether
+	## there is one).
+	AskedWire := [Index(Bool), Focus(Bool)]
+
+	MovingWire := [Window, IndexUnresolved, NothingFocused]
+
+	BeneathWire := [LeaveOutFocus, All]
+
+	## Where an evicted window's old workspace was listed (whether its display is known).
+	EvictionSourceWire := [Unlisted, Listed(Bool)]
+
+	## `landed`: whether the window landed in a workspace.
+	RecordingQuestion := { landed : Bool, source : EvictionSourceWire }
+
+	RecordingRefusalWire := [Unassigned, SourceUnlisted, SourceDisplayUnknown]
+
+	EvictionRecordedWire := [Record, Refused(RecordingRefusalWire)]
+
 	RemovalAssignmentWire := [Known, Unknown]
 
 	MembershipRemovalWire := [FromItsTree, ScrubAll]
 
 	## One of the engine's routing questions.
-	RouteQuestion := [Forgets(CommandKindWire), Scroll(CommandKindWire), ToggleFloat(ToggleFloatQuestion), Fullscreen(FullscreenRouteQuestion), FocusFloating(FocusPlaceQuestion), Cycle(CycleRouteQuestion), Select(SelectQuestion), Resize(FocusPlaceQuestion), ModeCommand(ModePlaceWire), Placed(PlaceWire), NextInCycle(NextInCycleQuestion), Target(FocusTargetQuestion), Spill(SpillQuestion), Boundary(BoundaryQuestion), Step(StepFactsWire), Named(NamingWire), Move(MoveFactsWire), Moved(WindowMovedQuestion), FloatingFocus(FloatingFocusQuestion), Directional(DirectionalQuestion), Neighbour(NeighbourWire), Belonging(Bool), GeometryClear(FocusWire), Rejoin(UnfloatFactsWire), Floated(FloatFactsWire), SavedFrame(SavedFrameQuestion), Rotated(Bool), StripScroll(Bool), Activate(ListingWire), Initial(InitialQuestion)]
+	RouteQuestion := [Forgets(CommandKindWire), Scroll(CommandKindWire), ToggleFloat(ToggleFloatQuestion), Fullscreen(FullscreenRouteQuestion), FocusFloating(FocusPlaceQuestion), Cycle(CycleRouteQuestion), Select(SelectQuestion), Resize(FocusPlaceQuestion), ModeCommand(ModePlaceWire), Placed(PlaceWire), NextInCycle(NextInCycleQuestion), Target(FocusTargetQuestion), Spill(SpillQuestion), Boundary(BoundaryQuestion), Step(StepFactsWire), Named(NamingWire), Move(MoveFactsWire), Moved(WindowMovedQuestion), FloatingFocus(FloatingFocusQuestion), Directional(DirectionalQuestion), Neighbour(NeighbourWire), Belonging(Bool), GeometryClear(FocusWire), Rejoin(UnfloatFactsWire), Floated(FloatFactsWire), SavedFrame(SavedFrameQuestion), Rotated(Bool), StripScroll(Bool), Activate(ListingWire), Initial(InitialQuestion), Moving(AskedWire), Beneath(Bool)]
 
 	ForgetWire := [Workspace, Keep]
 
@@ -1397,13 +1415,13 @@ Boundary := [].{
 	RuleFocusRouteWire := [Defer, Commit, Changed, Quiet]
 
 	## One of the engine's event routing questions.
-	EventRouteQuestion := [Added(HomeWire), Gate(SubjectWire), Focused(PlacementWire), Resized(OrderedWire), Leaving(FocusOwnerWire), Mark(ModeWire), Settle(OutcomeWire), RuleFocus(RuleFocusQuestion), Membership(RemovalAssignmentWire), Observed(SourceRelationWire), Reselect(KeptWire)]
+	EventRouteQuestion := [Added(HomeWire), Gate(SubjectWire), Focused(PlacementWire), Resized(OrderedWire), Leaving(FocusOwnerWire), Mark(ModeWire), Settle(OutcomeWire), RuleFocus(RuleFocusQuestion), Membership(RemovalAssignmentWire), Observed(SourceRelationWire), Reselect(KeptWire), Recording(RecordingQuestion)]
 
 	## An event routing answer.
-	EventRouteChoice := [Added(AddedSpaceWire), Gate(GateWire), Focused(FocusedRouteWire), Resized(ResizedWire), Leaving(FocusAfterLeavingWire), Mark(MarkWire), Settle(SettleWire), RuleFocus(RuleFocusRouteWire), Membership(MembershipRemovalWire), Observed(ObservedSourceWire), Reselect(ReselectWire)]
+	EventRouteChoice := [Added(AddedSpaceWire), Gate(GateWire), Focused(FocusedRouteWire), Resized(ResizedWire), Leaving(FocusAfterLeavingWire), Mark(MarkWire), Settle(SettleWire), RuleFocus(RuleFocusRouteWire), Membership(MembershipRemovalWire), Observed(ObservedSourceWire), Reselect(ReselectWire), Recording(EvictionRecordedWire)]
 
 	## A routing answer.
-	RouteChoice := [Forgets(ForgetWire), Scroll(ScrollWire), ToggleFloat(ToggleFloatWire), Fullscreen(FullscreenWire), FocusFloating(FocusFloatingWire), Cycle(CycleWire), Select(SelectWire), Resize(ResizeWire), ModeCommand(ModeCommandWire), Placed(PlacedWire), NextInCycle(MaybeIndex), Target(TargetWire), Spill(SpillWire), Boundary(BoundaryWire), Step(StepWire), Named(NamedWire), Move(RoutedMoveWire), Moved(MovedWire), FloatingFocus(FloatingFocusWire), Directional(DirectionalWire), Neighbour(NeighbourRouteWire), Belonging(RecordedWire), GeometryClear(GeometryClearWire), Rejoin(RejoinWire), Floated(FloatedWire), SavedFrame(SavedFrameWire), Rotated(RotatedWire), StripScroll(StripScrollWire), Activate(ActivateWire), Initial(InitialWire)]
+	RouteChoice := [Forgets(ForgetWire), Scroll(ScrollWire), ToggleFloat(ToggleFloatWire), Fullscreen(FullscreenWire), FocusFloating(FocusFloatingWire), Cycle(CycleWire), Select(SelectWire), Resize(ResizeWire), ModeCommand(ModeCommandWire), Placed(PlacedWire), NextInCycle(MaybeIndex), Target(TargetWire), Spill(SpillWire), Boundary(BoundaryWire), Step(StepWire), Named(NamedWire), Move(RoutedMoveWire), Moved(MovedWire), FloatingFocus(FloatingFocusWire), Directional(DirectionalWire), Neighbour(NeighbourRouteWire), Belonging(RecordedWire), GeometryClear(GeometryClearWire), Rejoin(RejoinWire), Floated(FloatedWire), SavedFrame(SavedFrameWire), Rotated(RotatedWire), StripScroll(StripScrollWire), Activate(ActivateWire), Initial(InitialWire), Moving(MovingWire), Beneath(BeneathWire)]
 
 	# The layout engine's remaining placement choices (`rift_core::placement::choose_place`):
 	# windows and workspaces are one word each; the layout and a rule's placement and resize are
